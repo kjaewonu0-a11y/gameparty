@@ -44,6 +44,7 @@ function HW(c, size = 'm', o = {}) {
   const at = (o.act ? ` data-act='${JSON.stringify(o.act)}'` : o.ui ? ` data-ui="${o.ui}"` : '') + (c && c.id ? ` data-cid="${c.id}"` : '');
   const cls = `hw ${size}${o.cls ? ' ' + o.cls : ''}`;
   if (!c || o.down) return `<div class="${cls} back"${at}><i></i></div>`;
+  if (c.dummy) return `<div class="${cls} bombd"${at}><span>${img('1f4a3')}</span><small>폭탄</small></div>`;
   if (typeof HW_IMG !== 'undefined' && HW_IMG[hwArt(c)]) {
     const mark = c.k === 'g' ? '<b class="hw-gw">光</b>' : c.k === 'p' && c.v === 2 ? '<b class="hw-ss">쌍</b>' : c.gj ? '<b class="hw-gj">국</b>' : c.bird ? '<b class="hw-bird">새</b>' : '';
     return `<div class="${cls} art k-${c.k} hwa-${hwArt(c)}"${at}><em>${c.m}</em>${mark}</div>`;
@@ -80,51 +81,115 @@ function hwScoreWith(cards, gjAsPi) {
 }
 
 /* ---------- 공통 게임 엔진 ---------- */
+/** 인원별 규칙: 2인 = 맞고식(10장·7점), 3인 = 기본, 4~5인 = 3인 규칙 + 광 팔기 */
+const HW_SETS = {
+  2: { hand: 10, floor: 8, target: 7, pibak: 7, gobak: 'x2', chongtong: 10, threePpeok: 10 },
+  3: { hand: 7, floor: 6, target: 3, pibak: 5, gobak: 'dok', chongtong: 5, threePpeok: 5 },
+};
+const hwDummy = () => ({ id: cardId(), dummy: 1, m: 0, k: 'x' });
+const HW_ANIM = 1150; // 착(내기) → 착(뒤집기) → 먹기 연출 시간
 function makeHwatu(cfg) {
   const H = {
-    id: cfg.id, name: cfg.name, icon: cfg.icon, color: cfg.color, minP: cfg.n, maxP: cfg.n, hidden: true, ready: true,
-    tag: cfg.tag, goal: `먼저 ${cfg.target}점 내고 스톱`, payout: '점수 × 점당 코인', perPoint: true, cfg,
+    id: cfg.id, name: cfg.name, icon: cfg.icon, color: cfg.color, minP: cfg.minP, maxP: cfg.maxP, hidden: true, ready: true,
+    tag: cfg.tag, goal: cfg.goal, payout: '점수 × 점당 코인', perPoint: true, cfg,
     setup(P, o) {
-      const n = cfg.n;
+      const n = P.length, R = HW_SETS[Math.min(3, n)];
       for (let tries = 0; tries < 50; tries++) {
         const deck = RNG.shuffle(hwNewDeck()), hands = [], floor = [];
-        for (let i = 0; i < n; i++) hands.push(deck.splice(0, cfg.hand));
-        floor.push(...deck.splice(0, cfg.floor));
+        for (let i = 0; i < n; i++) hands.push(deck.splice(0, R.hand));
+        floor.push(...deck.splice(0, R.floor));
         // 바닥에 같은 달 4장이 깔리면 다시 섞음
         const fm = {}; floor.forEach(c => fm[c.m] = (fm[c.m] || 0) + 1);
         if (Object.values(fm).some(v => v >= 4)) continue;
-        const sun = o.sun != null ? o.sun : RNG.int(n);
-        const S = { n, deck, hands, floor, cap: hands.map(() => []), turn: sun, sun, phase: 'play', pend: null, go: hands.map(() => 0), goAt: hands.map(() => 0),
-          shake: hands.map(() => 0), bombSkip: hands.map(() => 0), ppeok: [], ppeokN: hands.map(() => 0), over: false, winner: -1, nagari: false, carry: o.carry || 1,
-          last: null, limbo: [], lv: P.map(p => p.level ?? 1), names: P.map(p => p.name), firstTurn: true, instant: null, gj: hands.map(() => null) };
+        const sun = o.sun != null && o.sun < n ? o.sun : RNG.int(n);
+        const S = { n, rule: R, deck, hands, floor, cap: hands.map(() => []), turn: sun, sun, phase: 'play', pend: null, go: hands.map(() => 0), goAt: hands.map(() => 0),
+          shake: hands.map(() => 0), ppeok: [], ppeokN: hands.map(() => 0), over: false, winner: -1, nagari: false, carry: o.carry || 1,
+          last: null, mark: null, limbo: [], lv: P.map(p => p.level ?? 1), names: P.map(p => p.name), firstTurn: true, instant: null, gj: hands.map(() => null),
+          out: hands.map(() => false), sold: hands.map(() => 0), soldCards: hands.map(() => []), sitCards: [] };
         S._ev = [{ t: 'sfx', n: 'shuffle' }, { t: 'banner', x: `${P[sun].name} 선!` }];
-        // 총통: 손에 같은 달 4장
-        for (let i = 0; i < n; i++) { const hm = {}; hands[i].forEach(c => hm[c.m] = (hm[c.m] || 0) + 1); if (Object.values(hm).some(v => v === 4)) { S.instant = { seat: i, why: '총통', pts: cfg.chongtong }; S.over = true; S.winner = i; S._ev.push({ t: 'banner', x: `${P[i].name} 총통!`, c: 'good' }); break; } }
+        if (n > 3) { // 광 팔기: 선은 꼭 치고, 나머지는 차례로 칠지 쉴지(광 팔기) 정함
+          S.phase = 'sell'; S.sellQ = []; for (let k = 1; k < n; k++) S.sellQ.push((sun + k) % n); S.sellPlay = 0;
+          S._ev.push({ t: 'toast', x: `${n}명이라 ${n - 3}명은 광을 팔고 쉬어요` });
+          this.sellAuto(S, S._ev); return S;
+        }
+        this.chong(S, S._ev);
         return S;
       }
       throw new Error('deal failed');
     },
+    /** 총통: 손에 같은 달 4장 (치는 사람만) */
+    chong(S, ev) {
+      for (let i = 0; i < S.n; i++) {
+        if (S.out[i]) continue;
+        const hm = {}; S.hands[i].forEach(c => hm[c.m] = (hm[c.m] || 0) + 1);
+        if (Object.values(hm).some(v => v === 4)) { S.instant = { seat: i, why: '총통', pts: S.rule.chongtong }; S.over = true; S.winner = i; ev.push({ t: 'banner', x: `${S.names[i]} 총통!`, c: 'good' }); return; }
+      }
+    },
+    /** 광 팔기 순서에서 저절로 정해지는 사람 처리 (자리가 다 찼거나, 남은 사람이 모두 빠져야 할 때) */
+    sellAuto(S, ev) {
+      while (S.phase === 'sell' && S.sellQ.length) {
+        const need = S.n - 3 - S.out.filter(Boolean).length;
+        if (need <= 0) { const s = S.sellQ.shift(); S.sellPlay++; ev.push({ t: 'say', s, x: '칠게요!' }); }
+        else if (S.sellPlay >= 2) this.sitOut(S, S.sellQ.shift(), ev);
+        else return;
+      }
+      if (S.phase === 'sell') this.sellDone(S, ev);
+    },
+    sitOut(S, s, ev) {
+      const g = S.hands[s].filter(c => c.k === 'g');
+      S.out[s] = true; S.sold[s] = g.length; S.soldCards[s] = g; S.sitCards.push(...S.hands[s]); S.hands[s] = [];
+      ev.push({ t: 'say', s, x: g.length ? `광 ${g.length}장 팔게요` : '쉴게요' }, { t: 'sfx', n: g.length ? 'coin' : 'click' });
+    },
+    sellDone(S, ev) {
+      S.deck = RNG.shuffle(S.deck.concat(S.sitCards)); S.sitCards = [];
+      S.phase = 'play'; S.turn = S.sun; S.sellQ = [];
+      const who = []; for (let i = 0; i < S.n; i++) if (!S.out[i]) who.push(S.names[i]);
+      ev.push({ t: 'banner', x: `${who.join(' · ')} 시작!` }, { t: 'sfx', n: 'flip' });
+      this.chong(S, ev);
+    },
     next(S) {
       if (S.over) return null;
+      if (S.phase === 'sell') return { seat: S.sellQ[0], type: 'sell' };
       if (S.phase === 'pick') return { seat: S.turn, type: 'pick', opts: { ids: S.pend.opts.map(c => c.id) } };
       if (S.phase === 'go') return { seat: S.turn, type: 'go' };
       if (S.phase === 'gj') return { seat: S.turn, type: 'gj' };
       return { seat: S.turn, type: 'play' };
     },
-    think(pr) { return pr.type === 'go' ? 1100 : pr.type === 'pick' ? 700 : 950; },
-    /** 행동 + 특수 효과 (새 족보·폭탄·쓸·따닥·쪽은 화면 가득 효과) */
+    think(pr) { return pr.type === 'go' ? 1000 : pr.type === 'pick' ? 600 : pr.type === 'sell' ? 900 : 650; },
+    /** 행동 + 연출 정보 (낸 패·뒤집은 패·먹은 패) + 특수 효과 */
     act(S, seat, a) {
-      S._fx = null; const ev = this._act(S, seat, a);
+      S._fx = null;
+      const pre = S.phase === 'sell' || !S.hands[seat] ? null : { floor: S.floor.concat(S.limbo || []), cap: S.cap.map(c => c.slice()), deckN: S.deck.length, hand: S.hands[seat].slice() };
+      const ev = this._act(S, seat, a);
       if (ev && ev.length !== undefined) {
         const SP = { '폭탄!': ['bomb', '1f4a3'], '쓸!': ['small', '1f9f9'], '따닥!': ['small', '1f44f'], '쪽!': ['small', '1f48b'] };
         ev.forEach((e, i) => { if ((e.t === 'banner' || e.t === 'float') && SP[e.x]) ev[i] = { t: 'fx', k: SP[e.x][0], x: e.x, e: SP[e.x][1] }; });
         if (S._fx) ev.push(...S._fx);
+        if (pre) {
+          const now = new Set(S.hands[seat].map(c => c.id)), played = pre.hand.filter(c => !now.has(c.id));
+          const flipped = S.deck.length < pre.deckN ? S.flipped : null;
+          const had = new Set(pre.cap[seat].map(c => c.id)), got = S.cap[seat].filter(c => !had.has(c.id)).map(c => c.id);
+          const onFloor = new Set(S.floor.concat(S.limbo || []).map(c => c.id)), put = [...played, ...(flipped ? [flipped] : [])].filter(c => onFloor.has(c.id)).map(c => c.id);
+          if (played.length || flipped || got.length) {
+            ev.unshift({ t: 'hws', s: seat, floor: pre.floor, cap: pre.cap, deckN: pre.deckN, played: played.filter(c => !c.dummy), dummy: played.some(c => c.dummy), flipped });
+            S.mark = { seat, got, put };
+            S._pause = Math.max(S._pause || 0, HW_ANIM);
+          }
+        }
       }
       S._fx = null; return ev;
     },
     _act(S, seat, a) {
-      if (seat !== S.turn || S.over || !a) return false;
+      if (S.over || !a) return false;
       const ev = [];
+      if (S.phase === 'sell') {
+        if (a.t !== 'sell' || seat !== S.sellQ[0]) return false;
+        S.sellQ.shift();
+        if (a.out) this.sitOut(S, seat, ev); else { S.sellPlay++; ev.push({ t: 'say', s: seat, x: '칠게요!' }, { t: 'sfx', n: 'chip' }); }
+        this.sellAuto(S, ev); return ev;
+      }
+      if (seat !== S.turn) return false;
+      const R = S.rule;
       if (S.phase === 'go') {
         if (a.t !== 'go') return false;
         if (a.go && this.canGo(S, seat)) {
@@ -146,26 +211,27 @@ function makeHwatu(cfg) {
         const P = S.pend; S.pend = null; S.phase = 'play';
         P.resume(c, ev); return ev;
       }
-      if (a.t === 'flip') { // 폭탄 뒤에 남은 차례: 손패 없이 더미만 뒤집기
-        if (!S.bombSkip[seat]) return false;
-        S.bombSkip[seat]--; S.step = { kind: 'none' }; this.flip(S, seat, ev); return ev;
-      }
-      if (a.t !== 'play' || S.bombSkip[seat]) return false; // 폭탄 뒤 2번은 더미만 뒤집음
+      if (a.t !== 'play') return false;
       const hand = S.hands[seat], c = hand.find(x => x.id === a.id); if (!c) return false;
-      const sameHand = hand.filter(x => x.m === c.m), fm = S.floor.filter(x => x.m === c.m);
       S.firstTurn = false;
+      if (c.dummy) { // 폭탄 카드: 손패 대신 더미만 뒤집기
+        S.hands[seat] = hand.filter(x => x.id !== c.id);
+        ev.push({ t: 'float', s: seat, x: '폭탄 카드', c: 'good' });
+        S.step = { kind: 'none' }; this.flip(S, seat, ev); return ev;
+      }
+      const sameHand = hand.filter(x => !x.dummy && x.m === c.m), fm = S.floor.filter(x => x.m === c.m);
       if (a.bomb) {
         if (sameHand.length !== 3 || fm.length !== 1) return false;
-        S.hands[seat] = hand.filter(x => x.m !== c.m);
+        S.hands[seat] = hand.filter(x => x.dummy || x.m !== c.m);
         S.floor = S.floor.filter(x => x.m !== c.m);
-        this.capture(S, seat, [...sameHand, ...fm]); S.shake[seat]++; S.bombSkip[seat] += 2;
+        this.capture(S, seat, [...sameHand, ...fm]); S.shake[seat]++;
+        S.hands[seat].push(hwDummy(), hwDummy()); // 3장을 한꺼번에 냈으니 원할 때 쓰는 폭탄 카드 2장
         ev.push({ t: 'banner', x: '폭탄!', c: 'good' }, { t: 'say', s: seat, x: '폭탄!' }, { t: 'sfx', n: 'good' });
         this.steal(S, seat, 1, ev);
         S.step = { kind: 'done' }; this.flip(S, seat, ev); return ev;
       }
       if (a.shake) { if (sameHand.length < 3) return false; S.shake[seat]++; ev.push({ t: 'say', s: seat, x: '흔들고!' }, { t: 'float', s: seat, x: '흔들기 ×2', c: 'good' }); }
       S.hands[seat] = hand.filter(x => x.id !== c.id);
-      ev.push({ t: 'sfx', n: 'card' });
       if (fm.length === 0) { S.floor.push(c); S.step = { kind: 'placed', c }; this.flip(S, seat, ev); }
       else if (fm.length === 1) { S.step = { kind: 'pair', c, f: fm[0] }; this.flip(S, seat, ev); }
       else if (fm.length === 3) { // 뻑 먹기 (자뻑이면 2장씩)
@@ -175,8 +241,7 @@ function makeHwatu(cfg) {
         S.step = { kind: 'done' }; this.flip(S, seat, ev);
       } else { // 바닥에 같은 달 2장 → 고르기
         const opts = this.pickOpts(fm);
-        const go = f => { S.step = { kind: 'pick', c, f, other: fm.find(x => x.id !== f.id) }; this.flip(S, seat, ev); };
-        if (opts.length === 1) go(opts[0]);
+        if (opts.length === 1) { S.step = { kind: 'pick', c, f: opts[0], other: fm.find(x => x.id !== opts[0].id) }; this.flip(S, seat, ev); }
         else { S.phase = 'pick'; S.limbo = [c]; S.pend = { opts, resume: (f, e2) => { S.limbo = []; S.step = { kind: 'pick', c, f, other: fm.find(x => x.id !== f.id) }; this.flip(S, seat, e2); } }; }
       }
       return ev;
@@ -185,8 +250,10 @@ function makeHwatu(cfg) {
     pickOpts(fm) { const [a, b] = fm; return hwVal1(a) === hwVal1(b) && a.k === b.k ? [a] : fm; },
     flip(S, seat, ev) {
       const st = S.step, D = S.deck.shift();
-      if (!D) { this.endTurn(S, seat, ev); return; }
-      ev.push({ t: 'sfx', n: 'flip' });
+      if (!D) { // 더미가 다 떨어짐: 낸 패만 처리
+        if (st.kind === 'pair' || st.kind === 'pick') { S.floor = S.floor.filter(x => x.id !== st.f.id); this.capture(S, seat, [st.c, st.f]); }
+        return this.after(S, seat, ev);
+      }
       S.flipped = D;
       const m = st.c ? st.c.m : -1;
       if (st.kind === 'placed' && D.m === m) { // 쪽
@@ -196,7 +263,7 @@ function makeHwatu(cfg) {
       if (st.kind === 'pair' && D.m === m) { // 뻑
         S.floor.push(st.c, D); S.ppeok.push({ m, seat }); S.ppeokN[seat]++;
         ev.push({ t: 'banner', x: '뻑!', c: 'bad' }, { t: 'say', s: seat, x: '뻑…' }, { t: 'sfx', n: 'bad' });
-        if (S.ppeokN[seat] >= 3) { S.instant = { seat, why: '쓰리뻑', pts: cfg.threePpeok }; S.over = true; S.winner = seat; ev.push({ t: 'banner', x: '쓰리뻑!', c: 'good' }); return; }
+        if (S.ppeokN[seat] >= 3) { S.instant = { seat, why: '쓰리뻑', pts: S.rule.threePpeok }; S.over = true; S.winner = seat; ev.push({ t: 'banner', x: '쓰리뻑!', c: 'good' }); return; }
         return this.after(S, seat, ev);
       }
       if (st.kind === 'pick' && D.m === m) { // 따닥
@@ -227,7 +294,7 @@ function makeHwatu(cfg) {
       if (S.over) return;
       if (S.gj[seat] === null && S.cap[seat].some(c => c.gj)) { S.phase = 'gj'; S.gjBack = true; return; } // 국진을 먹었으면 먼저 쓰임 고르기
       const sc = hwScoreS(S, seat).total;
-      const can = sc >= cfg.target && (S.go[seat] === 0 || sc > S.goAt[seat]);
+      const can = sc >= S.rule.target && (S.go[seat] === 0 || sc > S.goAt[seat]);
       if (can) {
         const lastTurn = !this.anyMoves(S);
         if (lastTurn) { S.over = true; S.winner = seat; ev.push({ t: 'banner', x: '마지막 패 · 스톱!' }); return; }
@@ -235,27 +302,28 @@ function makeHwatu(cfg) {
       }
       this.nextTurn(S, ev);
     },
-    anyMoves(S) { return S.hands.some(h => h.length) || (S.bombSkip.some(x => x) && S.deck.length > 0); },
+    anyMoves(S) { return S.hands.some(h => h.length); },
     nextTurn(S, ev) {
       S.phase = 'play'; S.step = null;
       for (let k = 1; k <= S.n; k++) {
         const s = (S.turn + k) % S.n;
-        if (S.hands[s].length || (S.bombSkip[s] && S.deck.length)) { S.turn = s; S._pause = Math.max(S._pause || 0, 380); return; }
+        if (S.hands[s].length) { S.turn = s; S._pause = Math.max(S._pause || 0, 380); return; }
       }
       // 아무도 낼 패가 없음 → 나가리
       S.over = true; S.nagari = true; S.winner = -1; ev.push({ t: 'banner', x: '나가리! 다음 판 2배' });
     },
     canGo(S) { return this.anyMoves(S); },
     capture(S, seat, cards) {
-      const before = new Set(hwScoreS(S, seat).parts.map(p => p[0].replace(/ \d+장/, '')));
+      const before = S._sim ? null : new Set(hwScoreS(S, seat).parts.map(p => p[0].replace(/ \d+장/, '')));
       S.cap[seat].push(...cards); S.last = { seat, ids: cards.map(c => c.id) };
+      if (S._sim) return;
       const FX = { 고도리: ['godori', '1f426'], 홍단: ['dan', '1f380'], 청단: ['dan', '1f380'], 초단: ['dan', '1f380'], 삼광: ['gwang', '2728'], 비삼광: ['gwang', '2728'], 사광: ['gwang', '2728'], 오광: ['ogwang', '1f31f'] };
       for (const p of hwScoreS(S, seat).parts) { const k = p[0]; if (FX[k] && !before.has(k)) (S._fx = S._fx || []).push({ t: 'fx', k: FX[k][0], x: k + '!', e: FX[k][1] }); }
     },
-    /** 피 뺏기: 다른 사람마다 n장씩 (보통 피 먼저) */
+    /** 피 뺏기: 치는 사람마다 n장씩 (보통 피 먼저) */
     steal(S, seat, n, ev) {
       for (let o = 0; o < S.n; o++) {
-        if (o === seat) continue;
+        if (o === seat || S.out[o]) continue;
         for (let k = 0; k < n; k++) {
           const ps = S.cap[o].filter(c => c.k === 'p').sort((a, b) => a.v - b.v); if (!ps.length) break;
           const c = ps[0]; S.cap[o] = S.cap[o].filter(x => x.id !== c.id); S.cap[seat].push(c);
@@ -263,48 +331,71 @@ function makeHwatu(cfg) {
         }
       }
     },
-    /** 정산: 이긴 사람 점수 × 배수, 진 사람마다 피박·광박·고박 */
+    /** 정산: 이긴 사람 점수 × 배수, 진 사람마다 피박·광박·고박. 광 판 사람은 광값(광 1장당 1점, 선 아닌 두 사람이 냄) */
     settle(S) {
-      const n = S.n, pts = new Array(n).fill(0), lines = [];
-      if (S.nagari || S.winner < 0) return { pts, lines: ['나가리 — 다음 판 점수 2배'], base: 0 };
+      const n = S.n, pts = new Array(n).fill(0), lines = [], R = S.rule;
+      for (let s = 0; s < n; s++) {
+        if (!S.out[s] || !S.sold[s]) continue;
+        let k = 0; for (let p = 0; p < n; p++) if (!S.out[p] && p !== S.sun) { pts[p] -= S.sold[s]; pts[s] += S.sold[s]; k++; }
+        lines.push(`${S.names[s]} 광 팔기: 광 ${S.sold[s]}장 × ${k}명 = ${S.sold[s] * k}점`);
+      }
+      if (S.nagari || S.winner < 0) { lines.unshift('나가리 — 다음 판 점수 2배'); return { pts, lines, base: 0 }; }
       const w = S.winner, sw = hwScoreS(S, w);
       let base, mult = S.carry;
-      if (S.instant) { base = S.instant.pts; lines.push(`${S.instant.why} ${base}점`); }
+      if (S.instant) { base = S.instant.pts; lines.unshift(`${S.instant.why} ${base}점`); }
       else {
-        const g = S.go[w]; base = sw.total + Math.min(g, 2);
-        lines.push(`${sw.parts.map(p => `${p[0]} ${p[1]}`).join(' · ')}${g ? ` · ${g}고 +${Math.min(g, 2)}` : ''}`);
-        if (g >= 3) { mult *= Math.pow(2, g - 2); lines.push(`${g}고 ×${Math.pow(2, g - 2)}`); }
-        if (S.shake[w]) { mult *= Math.pow(2, S.shake[w]); lines.push(`흔들기·폭탄 ×${Math.pow(2, S.shake[w])}`); }
-        if (sw.yeol >= 7) { mult *= 2; lines.push('멍따 ×2'); }
+        const g = S.go[w]; base = sw.total + Math.min(g, 2); const L = [];
+        L.push(`${sw.parts.map(p => `${p[0]} ${p[1]}`).join(' · ')}${g ? ` · ${g}고 +${Math.min(g, 2)}` : ''}`);
+        if (g >= 3) { mult *= Math.pow(2, g - 2); L.push(`${g}고 ×${Math.pow(2, g - 2)}`); }
+        if (S.shake[w]) { mult *= Math.pow(2, S.shake[w]); L.push(`흔들기·폭탄 ×${Math.pow(2, S.shake[w])}`); }
+        if (sw.yeol >= 7) { mult *= 2; L.push('멍따 ×2'); }
+        lines.unshift(...L);
       }
       if (S.carry > 1) lines.push(`나가리 이월 ×${S.carry}`);
       const owe = new Array(n).fill(0);
       for (let o = 0; o < n; o++) {
-        if (o === w) continue;
+        if (o === w || S.out[o]) continue;
         let m = mult; const so = hwScoreS(S, o), tags = [];
-        if (!S.instant && sw.piPts && hwPiCount(S.cap[o], so.gjAsPi) <= cfg.pibak) { m *= 2; tags.push('피박'); }
+        if (!S.instant && sw.piPts && hwPiCount(S.cap[o], so.gjAsPi) <= R.pibak) { m *= 2; tags.push('피박'); }
         if (!S.instant && sw.gwangPts && !S.cap[o].some(c => c.k === 'g')) { m *= 2; tags.push('광박'); }
-        if (S.go[o] > 0 && cfg.gobak === 'x2') { m *= 2; tags.push('고박'); }
+        if (S.go[o] > 0 && R.gobak === 'x2') { m *= 2; tags.push('고박'); }
         owe[o] = base * m; if (tags.length) lines.push(`${S.names[o]}: ${tags.join('·')}`);
       }
       // 고스톱: 고를 불렀다가 진 사람이 혼자 다 물어냄 (독박)
-      if (cfg.gobak === 'dok') { const gb = owe.findIndex((v, o) => o !== w && S.go[o] > 0); if (gb >= 0) { const sum = owe.reduce((a, b) => a + b, 0); owe.fill(0); owe[gb] = sum; lines.push(`${S.names[gb]} 고박 독박`); } }
+      if (R.gobak === 'dok') { const gb = owe.findIndex((v, o) => o !== w && !S.out[o] && S.go[o] > 0); if (gb >= 0) { const sum = owe.reduce((a, b) => a + b, 0); owe.fill(0); owe[gb] = sum; lines.push(`${S.names[gb]} 고박 독박`); } }
       for (let o = 0; o < n; o++) { pts[o] -= owe[o]; pts[w] += owe[o]; }
       return { pts, lines, base };
     },
     result(S) {
       const st = this.settle(S), order = st.pts.map((p, i) => i).sort((a, b) => st.pts[b] - st.pts[a]);
-      return { places: order, draw: !!S.nagari, nagari: !!S.nagari, pts: st.pts, scores: st.pts, note: st.lines.join('<br>'), winner: S.winner };
+      return { places: order, draw: !!S.nagari, nagari: !!S.nagari, pts: st.pts, scores: st.pts, note: st.lines.join('<br>'), winner: S.winner, sat: S.out.slice() };
     },
     /* ---------- AI (남의 손패·더미는 안 봄) ---------- */
-    ai(S, seat, pr, lv) { if (pr.type === 'gj') return { t: 'gj', pi: hwGjBest(S, seat) }; return hwAi(this, S, seat, pr, lv); },
+    ai(S, seat, pr, lv) {
+      if (pr.type === 'gj') return { t: 'gj', pi: hwGjBest(S, seat) };
+      if (pr.type === 'sell') return { t: 'sell', out: hwSellAi(S, seat, lv) };
+      return hwAi(this, S, seat, pr, lv);
+    },
     view(S, seat) {
-      return { n: S.n, hand: S.hands[seat].slice(), handN: S.hands.map(h => h.length), floor: S.floor.slice(), deckN: S.deck.length, cap: S.cap, turn: S.turn, phase: S.phase,
-        pick: S.phase === 'pick' && S.turn === seat ? S.pend.opts : null, go: S.go, shake: S.shake, ppeok: S.ppeok, ppeokN: S.ppeokN, bombSkip: S.bombSkip[seat], over: S.over, winner: S.winner,
-        last: S.last, flipped: S.flipped || null, limbo: S.limbo, target: cfg.target, sc: S.cap.map((c, i) => hwScoreS(S, i)), gj: S.gj.slice(), gjOpt: S.phase === 'gj' && S.turn === seat ? [hwScoreWith(S.cap[seat], false).total, hwScoreWith(S.cap[seat], true).total] : null, carry: S.carry, sun: S.sun };
+      const sell = S.phase === 'sell';
+      return { n: S.n, hand: S.hands[seat].slice(), handN: S.hands.map(h => h.length), floor: sell ? [] : S.floor.slice(), floorN: S.floor.length, sell, sellQ: sell ? S.sellQ.slice() : [],
+        deckN: S.deck.length, cap: S.cap, turn: sell ? S.sun : S.turn, phase: S.phase,
+        pick: S.phase === 'pick' && S.turn === seat ? S.pend.opts : null, go: S.go, shake: S.shake, ppeok: S.ppeok, ppeokN: S.ppeokN, over: S.over, winner: S.winner,
+        mark: S.mark, limbo: S.limbo, target: S.rule.target, sc: S.cap.map((c, i) => hwScoreS(S, i)), gj: S.gj.slice(), gjOpt: S.phase === 'gj' && S.turn === seat ? [hwScoreWith(S.cap[seat], false).total, hwScoreWith(S.cap[seat], true).total] : null,
+        carry: S.carry, sun: S.sun, out: S.out.slice(), sold: S.sold.slice(), soldCards: S.soldCards, sellPlay: S.sellPlay || 0 };
     },
   };
   return H;
+}
+
+/** 광 팔기 판단: 패가 약하고 광이 있으면 판다 */
+function hwSellAi(S, seat, lv) {
+  const h = S.hands[seat], g = h.filter(c => c.k === 'g').length;
+  if (lv === 0) return RNG.chance(g ? .55 : .3);
+  const cnt = {}; h.forEach(c => cnt[c.m] = (cnt[c.m] || 0) + 1);
+  let st = h.reduce((a, c) => a + hwVal1(c), 0) + Object.values(cnt).reduce((a, k) => a + (k >= 2 ? (k - 1) * 2.2 : 0), 0);
+  if (h.filter(c => c.bird).length >= 2) st += 3;
+  return g >= 1 ? st < 17 + g * 1.5 : st < 14;
 }
 
 /* ---------- AI ---------- */
@@ -331,10 +422,11 @@ function hwGain(cards, mine, opps, lv) {
   return v;
 }
 function hwAi(H, S, seat, pr, lv) {
-  const mine = S.cap[seat], opps = S.cap.filter((_, i) => i !== seat), hand = S.hands[seat];
+  const mine = S.cap[seat], opps = S.cap.filter((_, i) => i !== seat && !S.out[i]), hand = S.hands[seat], real = hand.filter(c => !c.dummy), dummy = hand.find(c => c.dummy);
+  const nAct = S.out.filter(x => !x).length;
   if (pr.type === 'pick') { const opts = S.pend.opts; if (lv === 0) return { t: 'pick', id: RNG.pick(opts).id }; return { t: 'pick', id: opts.slice().sort((a, b) => hwGain([b], mine, opps, lv) - hwGain([a], mine, opps, lv))[0].id }; }
   if (pr.type === 'go') {
-    const my = hwScore(mine), left = hand.length, cfg = H.cfg;
+    const my = hwScore(mine), left = hand.length, cfg = S.rule;
     const os = opps.map(o => hwScore(o)), oppMax = Math.max(...os.map(o => o.total));
     if (lv === 0) return { t: 'go', go: RNG.chance(.5) && left >= 1 };
     // 상대가 거의 났거나 족보 직전이면 스톱
@@ -345,29 +437,28 @@ function hwAi(H, S, seat, pr, lv) {
     const room = left >= (lv >= 2 ? 3 : 4) && S.go[seat] < (lv >= 2 ? 3 : 2);
     return { t: 'go', go: room && !danger && !(bonus && left <= 4) };
   }
-  if (S.bombSkip[seat]) return { t: 'flip' };
   // 내가 볼 수 없는 패 = 더미 + 남의 손패 (어느 쪽인지는 모름)
-  const kc = {}; for (const c of [...hand, ...S.floor, ...S.cap.flat(), ...(S.limbo || [])]) { const k = hwKey(c); kc[k] = (kc[k] || 0) + 1; }
+  const kc = {}; for (const c of [...real, ...S.floor, ...S.cap.flat(), ...(S.limbo || [])]) { const k = hwKey(c); kc[k] = (kc[k] || 0) + 1; }
   const unseen = hwNewDeckCache().filter(c => { const k = hwKey(c); if (kc[k]) { kc[k]--; return false; } return true; });
-  const U = unseen.length || 1, oppH = S.hands.reduce((x, h, i) => i === seat ? x : x + h.length, 0);
+  const U = unseen.length || 1, oppH = S.hands.reduce((x, h, i) => i === seat ? x : x + h.filter(c => !c.dummy).length, 0);
   const unM = m => unseen.filter(c => c.m === m).length;
   const gain = cs => hwGain(cs, mine, opps, lv);
   /** 바닥에 남긴 패를 상대가 가져갈 위험 */
-  const expose = fl => { let r = 0; const by = {}; fl.forEach(c => (by[c.m] = by[c.m] || []).push(c)); for (const m in by) { const k = unM(+m); if (!k) continue; const p = Math.min(1, k * (oppH / Math.max(1, S.n - 1)) / U); r += p * hwGainFor(by[m], opps, mine, lv); } return r; };
+  const expose = fl => { let r = 0; const by = {}; fl.forEach(c => (by[c.m] = by[c.m] || []).push(c)); for (const m in by) { const k = unM(+m); if (!k) continue; const p = Math.min(1, k * (oppH / Math.max(1, nAct - 1)) / U); r += p * hwGainFor(by[m], opps, mine, lv); } return r; };
   const evalPlay = (c, bomb, shake) => {
-    const same = hand.filter(x => x.m === c.m), fm = S.floor.filter(x => x.m === c.m);
+    const same = real.filter(x => x.m === c.m), fm = S.floor.filter(x => x.m === c.m);
     let v = 0, fl = S.floor.slice(), captured = [];
-    if (bomb) { captured = [...same, ...fm]; fl = fl.filter(x => x.m !== c.m); v += gain(captured) + 2.5 * (S.n - 1) + 3; }
+    if (bomb) { captured = [...same, ...fm]; fl = fl.filter(x => x.m !== c.m); v += gain(captured) + 2.5 * (nAct - 1) + 3; }
     else if (fm.length === 0) { fl.push(c); }
-    else if (fm.length === 3) { captured = [c, ...fm]; fl = fl.filter(x => x.m !== c.m); v += gain(captured) + 1.5 * (S.n - 1); }
+    else if (fm.length === 3) { captured = [c, ...fm]; fl = fl.filter(x => x.m !== c.m); v += gain(captured) + 1.5 * (nAct - 1); }
     else { const take = fm.slice().sort((a, b) => gain([b]) - gain([a]))[0]; captured = [c, take]; fl = fl.filter(x => x.id !== take.id); v += gain(captured); }
     if (lv >= 1) { // 더미 뒤집기 기대값 (남은 패 중 무엇이 나올지는 모름)
       let e = 0;
       for (const u of unseen) {
         if (u.m === c.m && !bomb && fm.length !== 3) {
-          if (fm.length === 0) e += gain([c, u]) + 1.2 * (S.n - 1);            // 쪽
+          if (fm.length === 0) e += gain([c, u]) + 1.2 * (nAct - 1);            // 쪽
           else if (fm.length === 1) e -= gain(captured) + 1;                     // 뻑: 잡은 걸 도로 놓음
-          else e += gain([u, ...fm.filter(x => !captured.includes(x))]) + 1.2 * (S.n - 1); // 따닥
+          else e += gain([u, ...fm.filter(x => !captured.includes(x))]) + 1.2 * (nAct - 1); // 따닥
           continue;
         }
         const um = fl.filter(x => x.m === u.m);
@@ -382,15 +473,19 @@ function hwAi(H, S, seat, pr, lv) {
     return v;
   };
   let best = null;
-  for (const c of hand) {
-    const same = hand.filter(x => x.m === c.m), fm = S.floor.filter(x => x.m === c.m), cands = [];
+  if (dummy) { // 폭탄 카드: 손패를 아끼고 더미만 뒤집기
+    let e = 0; for (const u of unseen) { const um = S.floor.filter(x => x.m === u.m); if (um.length) e += gain([u, um.slice().sort((a, b) => gain([b]) - gain([a]))[0]]) * (um.length === 3 ? 1.6 : 1); }
+    const v = lv === 0 ? RNG.float() * 5 : e / U - (lv >= 2 ? expose(S.floor) * .8 : 0) - (real.length > 2 ? .6 : 0);
+    best = { r: v + RNG.float() * .25, a: { t: 'play', id: dummy.id } };
+  }
+  for (const c of real) {
+    const same = real.filter(x => x.m === c.m), fm = S.floor.filter(x => x.m === c.m), cands = [];
     if (same.length === 3 && fm.length === 1 && lv >= 1) cands.push({ a: { t: 'play', id: c.id, bomb: true }, v: evalPlay(c, true) });
     const sh = same.length === 3 && fm.length === 0 && lv >= 1;
     cands.push({ a: { t: 'play', id: c.id, shake: sh }, v: evalPlay(c, false, sh) });
     for (const o of cands) { const r = lv === 0 ? (fm.length ? gain([c, fm[0]]) : 0) + RNG.float() * 5 : o.v + RNG.float() * .25; if (!best || r > best.r) best = { r, a: o.a }; }
   }
-  if (!best) return { t: 'flip' };
-  return best.a;
+  return best ? best.a : null;
 }
 
 /** 상대 입장에서의 가치 (상대가 가져가면 잃는 것) */
@@ -402,7 +497,8 @@ function hwNewDeckCache() { if (!HW_REF) HW_REF = hwNewDeck(); return HW_REF; }
 
 /* ---------- 기계 신: 더미 순서와 상대 손패를 다 알고, 실제 AI 정책으로 끝까지 해 봄 ---------- */
 function hwClone(S) {
-  const C = JSON.parse(JSON.stringify(Object.assign({}, S, { pend: null, _ev: null })));
+  const C = JSON.parse(JSON.stringify(Object.assign({}, S, { pend: null, _ev: null, mark: null })));
+  C._sim = true;
   if (S.pend) { C.pend = { opts: S.pend.opts.map(o => C.floor.find(f => f.id === o.id) || o), resume: null }; }
   return C;
 }
@@ -413,7 +509,7 @@ function hwPlayout(H, S, me, first) {
   while (!C.over && guard++ < 400) {
     const pr = H.next(C); if (!pr) break;
     const act = a || H.ai(C, pr.seat, pr, 2); a = null;
-    if (H.act(C, pr.seat, act) === false) { const alt = H.ai(C, pr.seat, pr, 1); if (H.act(C, pr.seat, alt) === false) break; }
+    if (H._act(C, pr.seat, act) === false) { const alt = H.ai(C, pr.seat, pr, 1); if (H._act(C, pr.seat, alt) === false) break; }
   }
   return H.settle(C).pts[me];
 }
@@ -421,6 +517,7 @@ function hwPlayout(H, S, me, first) {
 function hwGjBest(S, i) { const a = hwScoreWith(S.cap[i], false).total, b = hwScoreWith(S.cap[i], true).total; return b > a || (b === a && hwPiCount(S.cap[i], false) >= 7); }
 function hwDxm(H, S, me, pr) {
   if (!pr || pr.seat !== me) return null;
+  if (pr.type === 'sell') return { rec: { t: 'sell', out: hwSellAi(S, me, 2) }, hands: S.hands.map((h, i) => i === me ? null : h.slice()) };
   if (pr.type === 'gj') return { rec: { t: 'gj', pi: hwGjBest(S, me) }, hands: S.hands.map((h, i) => i === me ? null : h.slice()) };
   if (pr.type === 'pick') { // 고르기: 남은 판을 직접 이어 보기 어려워 즉시 가치 + 다음 뒤집기 결과로 판단
     const opts = S.pend.opts, nx = S.deck[0];
@@ -431,9 +528,10 @@ function hwDxm(H, S, me, pr) {
   const acts = [];
   if (pr.type === 'go') acts.push({ t: 'go', go: true }, { t: 'go', go: false });
   else {
-    if (S.bombSkip[me]) acts.push({ t: 'flip' });
-    else for (const c of S.hands[me]) {
-      const same = S.hands[me].filter(x => x.m === c.m), fm = S.floor.filter(x => x.m === c.m);
+    const dm = S.hands[me].find(c => c.dummy); if (dm) acts.push({ t: 'play', id: dm.id });
+    for (const c of S.hands[me]) {
+      if (c.dummy) continue;
+      const same = S.hands[me].filter(x => !x.dummy && x.m === c.m), fm = S.floor.filter(x => x.m === c.m);
       acts.push({ t: 'play', id: c.id }); if (same.length === 3 && fm.length === 0) acts.push({ t: 'play', id: c.id, shake: true });
       if (same.length === 3 && fm.length === 1) acts.push({ t: 'play', id: c.id, bomb: true });
     }
@@ -444,64 +542,155 @@ function hwDxm(H, S, me, pr) {
 }
 
 /* ---------- 화면 ---------- */
-function hwCapHTML(cards, size, sc) {
-  const grp = k => cards.filter(c => c.k === k), pi = hwPiCount(cards, sc && sc.gjAsPi);
-  const row = (k, lb, list) => list.length ? `<div class="hc-g k-${k}">${list.map(c => HW(c, size)).join('')}<b>${lb} ${k === 'p' ? pi : list.length}</b></div>` : '';
+function hwCapHTML(cards, size, sc, got) {
+  const grp = k => cards.filter(c => c.k === k), pi = hwPiCount(cards, sc && sc.gjAsPi), gs = got && got.length ? new Set(got) : null;
+  const row = (k, lb, list) => list.length ? `<div class="hc-g k-${k}">${list.map(c => HW(c, size, { cls: gs && gs.has(c.id) ? 'got' : '' })).join('')}<b>${lb} ${k === 'p' ? pi : list.length}</b></div>` : '';
   return `<div class="hw-cap">${row('g', '광', grp('g'))}${row('y', '열', grp('y'))}${row('t', '띠', grp('t'))}${row('p', '피', grp('p'))}</div>`;
 }
-function hwRender(H, V, ui) {
-  const me = V.me, n = V.n, L = ui.local; const myTurn = !!V.prompt && V.prompt.type === 'play';
-  const D = V.dxm, rec = D && D.rec;
-  // 바닥: 달별로 묶기
-  const byM = {}; V.floor.forEach(c => (byM[c.m] = byM[c.m] || []).push(c));
+const hwSortHand = h => h.slice().sort((a, b) => (a.dummy ? 99 : a.m) - (b.dummy ? 99 : b.m) || 'gytp'.indexOf(a.k) - 'gytp'.indexOf(b.k));
+/** 판 그리기. st가 있으면 연출 중간 장면(누를 수 없음): { actor, msg } */
+function hwTable(V, ui, st) {
+  const me = V.me, n = V.n, L = ui.local, live = !st;
+  const myTurn = live && !!V.prompt && V.prompt.type === 'play';
+  const D = live ? V.dxm : null, rec = D && D.rec;
+  const sel = myTurn && L.sel && V.hand.find(c => c.id === L.sel);
+  const mk = live && V.mark || {}, put = new Set(mk.put || []);
+  const limbo = new Set((V.limbo || []).map(c => c.id)), pickS = new Set(live && V.pick ? V.pick.map(p => p.id) : []);
+  const fl = V.floor.concat(V.limbo || []), byM = {}; fl.forEach(c => (byM[c.m] = byM[c.m] || []).push(c));
   const months = Object.keys(byM).map(Number).sort((a, b) => a - b);
-  const handMs = new Set(V.hand.map(c => c.m));
-  const lastIds = new Set(V.last ? V.last.ids : []);
-  const floor = months.map(m => `<div class="hf-g${myTurn && handMs.has(m) ? ' can' : ''}${V.ppeok.some(p => p.m === m) ? ' ppeok' : ''}">${byM[m].map(c => HW(c, 'f', { act: V.pick && V.pick.some(p => p.id === c.id) ? { t: 'pick', id: c.id } : null, cls: (V.pick && V.pick.some(p => p.id === c.id) ? 'pickable' : '') + (rec && rec.pick === c.id ? ' dxrec' : '') })).join('')}</div>`).join('');
+  const handMs = new Set(V.hand.filter(c => !c.dummy).map(c => c.m));
+  const floorHTML = V.sell ? `<div class="hf-g hide">${Array.from({ length: V.floorN }, () => HW(null, 'f')).join('')}</div>`
+    : months.map(m => `<div class="hf-g${myTurn && handMs.has(m) ? ' can' : ''}${sel && sel.m === m ? ' tgt' : ''}${V.ppeok.some(p => p.m === m) ? ' ppeok' : ''}" data-m="${m}">${byM[m].map(c => HW(c, 'f', { act: pickS.has(c.id) ? { t: 'pick', id: c.id } : null, cls: (pickS.has(c.id) ? 'pickable' : '') + (rec && rec.pick === c.id ? ' dxrec' : '') + (put.has(c.id) ? ' new' : '') + (limbo.has(c.id) ? ' limbo' : '') })).join('')}</div>`).join('');
   const scoreBox = (i, big) => {
     const sc = V.sc[i], b = [V.go[i] ? `<i class="badge gold">${V.go[i]}고</i>` : '', V.shake[i] ? `<i class="badge red">×${Math.pow(2, V.shake[i])}</i>` : '', V.ppeokN && V.ppeokN[i] ? `<i class="badge pink">뻑${V.ppeokN[i]}</i>` : ''].join('');
     return `<div class="hw-sc${big ? ' big' : ''}${sc.total >= V.target ? ' hot' : ''}"><b>${sc.total}</b><small>점</small>${b}</div>`;
   };
+  const turnOf = st ? st.actor : V.sell ? V.sellQ[0] : V.turn;
+  const soldTxt = i => V.sold[i] ? `광 ${V.sold[i]}장 팔기` : '쉬는 중';
   const oppSeat = i => {
-    const xray = V.dxm && V.dxm.hands && V.dxm.hands[i] ? `<div class="hw-xray">${V.dxm.hands[i].slice().sort((a, b) => a.m - b.m).map(c => HW(c, 'c', { cls: 'xray' })).join('')}</div>` : '';
-    return `<div class="hw-opp${V.turn === i && !V.over ? ' turn' : ''}" data-seat="${i}"><div class="hw-who"><span class="av">${img(V.P[i].av)}</span><span class="nm">${esc(V.P[i].name)}</span><span class="hn">${HW(null, 'c')}×${V.handN[i]}</span></div>${scoreBox(i)}<div class="hw-oc">${xray}${hwCapHTML(V.cap[i], 'c', V.sc[i])}</div></div>`;
+    if (V.out[i]) return `<div class="hw-opp out" data-seat="${i}"><div class="hw-who"><span class="av">${img(V.P[i].av)}</span><span class="nm">${esc(V.P[i].name)}</span></div><div class="hw-sold"><small>${soldTxt(i)}</small>${V.soldCards[i].map(c => HW(c, 'c')).join('')}</div></div>`;
+    const xray = live && V.dxm && V.dxm.hands && V.dxm.hands[i] ? `<div class="hw-xray">${hwSortHand(V.dxm.hands[i]).map(c => HW(c, 'c', { cls: 'xray' })).join('')}</div>` : '';
+    return `<div class="hw-opp${turnOf === i && !V.over ? ' turn' : ''}${V.sun === i ? ' sun' : ''}" data-seat="${i}"><div class="hw-who"><span class="av">${img(V.P[i].av)}</span><span class="nm">${esc(V.P[i].name)}</span><span class="hn">${HW(null, 'c')}×${V.handN[i]}</span></div>${scoreBox(i)}<div class="hw-oc">${xray}${hwCapHTML(V.cap[i], 'c', V.sc[i], mk.seat === i ? mk.got : null)}</div></div>`;
   };
   const opps = others(V, n).map(oppSeat).join('');
-  const sel = L.sel && V.hand.find(c => c.id === L.sel);
-  const hand = V.hand.slice().sort((a, b) => a.m - b.m || 'gytp'.indexOf(a.k) - 'gytp'.indexOf(b.k)).map(c => {
-    const can = myTurn && !V.bombSkip;
-    const match = V.floor.some(f => f.m === c.m);
-    const recC = rec && rec.t === 'play' && rec.id === c.id;
-    return HW(c, 'h', { ui: can ? 'sel:' + c.id : null, cls: `${match ? 'match' : ''}${sel && sel.id === c.id ? ' sel' : ''}${recC ? ' dxrec' : ''}` });
-  }).join('');
-  const myS = V.sc[me];
-  const msg = V.over ? (V.winner >= 0 ? `${esc(V.P[V.winner].name)} 승리!` : '나가리') : V.prompt ? (V.prompt.type === 'pick' ? '가져갈 패를 고르세요' : V.prompt.type === 'go' ? `${myS.total}점! 고? 스톱?` : V.bombSkip ? '폭탄 뒤 차례: 더미를 뒤집으세요' : '패를 <b>끌어서</b> 바닥에 놓거나 두 번 누르세요') : waitMsg(V);
-  const floorHTML = months.map(m => `<div class="hf-g${myTurn && handMs.has(m) ? ' can' : ''}${sel && sel.m === m ? ' tgt' : ''}${V.ppeok.some(p => p.m === m) ? ' ppeok' : ''}" data-m="${m}">${byM[m].map(c => HW(c, 'f', { act: V.pick && V.pick.some(p => p.id === c.id) ? { t: 'pick', id: c.id } : null, cls: (V.pick && V.pick.some(p => p.id === c.id) ? 'pickable' : '') + (rec && rec.pick === c.id ? ' dxrec' : '') + (lastIds.has(c.id) ? ' new' : '') })).join('')}</div>`).join('');
-  const table = `<div class="hw-wrap n${n}">
+  const hand = V.out[me] ? `<div class="hw-sitme">${V.soldCards[me].map(c => HW(c, 'f')).join('')}<span>${V.sold[me] ? `광 ${V.sold[me]}장을 팔았어요 · 구경 중` : '이번 판은 쉬어요 · 구경 중'}</span></div>`
+    : hwSortHand(V.hand).map(c => {
+      const recC = rec && rec.t === 'play' && rec.id === c.id;
+      return HW(c, 'h', { ui: myTurn ? 'sel:' + c.id : null, cls: `${!c.dummy && V.floor.some(f => f.m === c.m) ? 'match' : ''}${sel && sel.id === c.id ? ' sel' : ''}${recC ? ' dxrec' : ''}` });
+    }).join('');
+  const myS = V.sc[me], nm = i => esc(V.P[i].name);
+  let msg;
+  if (st) msg = st.msg;
+  else if (V.over) msg = V.winner >= 0 ? `${nm(V.winner)} 승리!` : '나가리';
+  else if (V.sell) msg = V.prompt ? '칠까요, 광을 팔고 쉴까요?' : `${nm(V.sellQ[0])}: 칠지 광 팔지 정하는 중…`;
+  else if (V.prompt) msg = V.prompt.type === 'pick' ? '가져갈 패를 고르세요' : V.prompt.type === 'go' ? `${myS.total}점! 고? 스톱?` : V.prompt.type === 'gj' ? '국진을 어떻게 쓸까요?' : '패를 <b>끌어서</b> 바닥에 놓거나 두 번 누르세요';
+  else {
+    const last = mk.seat != null && mk.seat !== V.turn ? `${nm(mk.seat)} ${mk.got && mk.got.length ? `<b>${mk.got.length}장</b> 먹음` : '못 먹음'} · ` : '';
+    msg = `${last}<b>${nm(V.turn)}</b> 차례`;
+  }
+  const mine = V.out[me] ? `<div class="hw-mine out" data-seat="${me}"><span class="av">${img(V.P[me].av)}</span><b class="hw-outme">${soldTxt(me)}</b></div>`
+    : `<div class="hw-mine${turnOf === me && !V.over ? ' turn' : ''}" data-seat="${me}">${scoreBox(me, true)}${hwCapHTML(V.cap[me], 'c', myS, mk.seat === me ? mk.got : null)}${myS.parts.length ? `<div class="hw-parts">${myS.parts.map(p => `<i>${p[0]} <b>${p[1]}</b></i>`).join('')}</div>` : ''}</div>`;
+  return `<div class="hw-wrap n${n}${st ? ' anim' : ''}">
     <div class="hw-opps">${opps}</div>
-    <div class="hw-mid"><div class="hw-deck">${HW(null, 'f')}<small>${V.deckN}</small>${V.flipped ? `<div class="hw-flip">${HW(V.flipped, 'f')}</div>` : ''}</div><div class="hw-floor">${floorHTML || '<span class="hw-empty">바닥이 비었어요</span>'}</div><div class="msg">${msg}</div></div>
-    <div class="hw-mine${V.turn === me && !V.over ? ' turn' : ''}" data-seat="${me}">${scoreBox(me, true)}${hwCapHTML(V.cap[me], 'c', myS)}${myS.parts.length ? `<div class="hw-parts">${myS.parts.map(p => `<i>${p[0]} <b>${p[1]}</b></i>`).join('')}</div>` : ''}</div>
+    <div class="hw-mid"><div class="hw-deck">${HW(null, 'f')}<small>${V.deckN}</small></div><div class="hw-floor">${floorHTML || '<span class="hw-empty">바닥이 비었어요</span>'}</div><div class="msg">${msg}</div></div>
+    ${mine}
     <div class="hw-hand" style="--hn:${Math.max(7, V.hand.length)}">${hand}</div></div>`;
+}
+/** 지금 화면 카드들의 자리 (다음 장면에서 날아오는 출발점) */
+function hwMeasure(L) {
+  const r = {}; if (typeof document === 'undefined') return r;
+  document.querySelectorAll('#table .hw[data-cid]').forEach(el => { const b = el.getBoundingClientRect(); if (b.width) r[el.dataset.cid] = { x: b.left, y: b.top, w: b.width, h: b.height }; });
+  if (L && L.dropAt) { r[L.dropAt.id] = L.dropAt.r; L.dropAt = null; }
+  return r;
+}
+function hwRectOf(sel) { const el = document.querySelector(sel); if (!el) return null; const b = el.getBoundingClientRect(); return b.width ? { x: b.left, y: b.top, w: b.width, h: b.height } : null; }
+/** 카드가 이전 자리(prev)에서 새 자리로 날아오게. src: 처음 보이는 카드의 출발점, kind: slam(착 내려침)·flip(더미에서 뒤집힘) */
+function hwFly(root, prev, src, kind, dur) {
+  root.querySelectorAll('.hw[data-cid]').forEach(el => {
+    if (!el.animate) return;
+    const id = el.dataset.cid; let p = prev[id], k = 'move';
+    if (src[id]) { p = p || src[id]; k = kind[id] || 'slam'; }
+    if (!p) return;
+    const b = el.getBoundingClientRect(); if (!b.width) return;
+    const dx = p.x + p.w / 2 - (b.left + b.width / 2), dy = p.y + p.h / 2 - (b.top + b.height / 2), s = p.w / b.width;
+    if (k === 'move' && Math.abs(dx) < 1.5 && Math.abs(dy) < 1.5 && Math.abs(s - 1) < .03) return;
+    const from = `translate(${dx.toFixed(1)}px,${dy.toFixed(1)}px) scale(${s.toFixed(3)})`;
+    const kf = k === 'slam' ? [{ transform: from }, { transform: 'translate(0,-12px) scale(1.25) rotate(-4deg)', offset: .7 }, { transform: 'none' }]
+      : k === 'flip' ? [{ transform: from + ' scaleX(.05)' }, { transform: `translate(${(dx * .45).toFixed(1)}px,${(dy * .45 - 16).toFixed(1)}px) scale(1.2)`, offset: .55 }, { transform: 'translate(0,-6px) scale(1.12)', offset: .8 }, { transform: 'none' }]
+        : [{ transform: from }, { transform: 'none' }];
+    el.style.zIndex = 40;
+    const an = el.animate(kf, { duration: dur, easing: k === 'move' ? 'cubic-bezier(.25,.8,.3,1)' : 'cubic-bezier(.5,0,.75,.4)' });
+    an.onfinish = () => { el.style.zIndex = ''; if (k !== 'move') { el.classList.remove('slam'); void el.offsetWidth; el.classList.add('slam'); } };
+  });
+}
+/** 착(낸 패가 바닥에) → 착(더미에서 뒤집은 패) → 먹은 패가 내 앞으로 → 다음 차례 */
+function hwSeq(V, ui, e, rest) {
+  const L = ui.local, root = document.querySelector('#table'), sp = Math.max(.35, speedF()), T = [];
+  const scOf = cap => cap.map((c, i) => V.gj[i] != null ? hwScoreWith(c, V.gj[i]) : hwScore(c));
+  const name = esc(V.P[e.s].name);
+  const base = Object.assign({}, V, { prompt: null, cap: e.cap, sc: scOf(e.cap), limbo: [], pick: null, mark: null, over: false });
+  const VA = Object.assign({}, base, { floor: e.floor.concat(e.played), deckN: e.deckN });
+  const VB = Object.assign({}, VA, { floor: VA.floor.concat(e.flipped ? [e.flipped] : []), deckN: e.deckN - (e.flipped ? 1 : 0) });
+  const handSrc = s => s === V.me ? (hwRectOf('#table .hw-hand') || hwRectOf('#table .hw-mine')) : (hwRectOf(`#table .hw-opp[data-seat="${s}"] .hn .hw`) || hwRectOf(`#table [data-seat="${s}"]`));
+  let prev = L.rects || {}, t = 0;
+  L.animRest = rest; L.animT = T;
+  const at = (ms, fn) => T.push(setTimeout(() => { if (L.animT !== T) return; prev = hwMeasure(null); fn(); }, ms * sp));
+  // 1) 착: 낸 패
+  if (e.played.length) {
+    const s0 = handSrc(e.s), src = {}, kind = {};
+    e.played.forEach(c => { if (s0) src[c.id] = s0; kind[c.id] = 'slam'; });
+    root.innerHTML = hwTable(VA, ui, { actor: e.s, msg: `${name}: <b>착!</b>` });
+    hwFly(root, prev, src, kind, 300 * sp); T.push(setTimeout(() => Sound.play('card'), 210 * sp));
+    t = 470;
+  } else if (e.dummy) { root.innerHTML = hwTable(VA, ui, { actor: e.s, msg: `${name}: 폭탄 카드!` }); hwFly(root, prev, {}, {}, 200 * sp); t = 260; }
+  // 2) 착: 더미 뒤집기
+  if (e.flipped) {
+    at(t, () => {
+      const d = hwRectOf('#table .hw-deck .hw');
+      root.innerHTML = hwTable(VB, ui, { actor: e.s, msg: `${name}: 뒤집어서 <b>착!</b>` });
+      hwFly(root, prev, d ? { [e.flipped.id]: d } : {}, { [e.flipped.id]: 'flip' }, 330 * sp);
+      T.push(setTimeout(() => Sound.play('flip'), 230 * sp));
+    });
+    t += 500;
+  }
+  // 3) 먹기 → 다음 차례
+  at(t, () => {
+    root.innerHTML = hwTable(V, ui, null);
+    hwFly(root, prev, {}, {}, 360 * sp);
+    const mk = V.mark || {}; if (mk.got && mk.got.length) Sound.play('chip');
+    L.animT = null; L.animRest = null; hwBindDrag(V, ui); if (rest.length) showEvents(rest, V);
+  });
+}
+function hwRender(H, V, ui) {
+  const me = V.me, L = ui.local;
+  if (L.animT) { L.animT.forEach(clearTimeout); L.animT = null; const r = L.animRest; L.animRest = null; if (r && r.length) setTimeout(() => showEvents(r, V), 0); }
+  L.rects = hwMeasure(L);
+  const table = hwTable(V, ui, null);
+  const D = V.dxm, rec = D && D.rec, myS = V.sc[me];
+  const sel = V.prompt && V.prompt.type === 'play' && L.sel && V.hand.find(c => c.id === L.sel);
   let bar = '';
   const dx = hwDxmBox(V);
-  if (V.prompt && V.prompt.type === 'gj') {
+  if (V.prompt && V.prompt.type === 'sell') {
+    const g = V.hand.filter(c => c.k === 'g').length, r = rec && rec.t === 'sell';
+    bar = dx + `<div class="hint-line">${V.n}명이라 <b>${V.n - 3}명</b>은 쉬어요 · 이제 <b>${2 - V.sellPlay}자리</b> 남음</div>` + btn('칠게요', { t: 'sell', out: false }, 'yellow' + (r && !rec.out ? ' hint' : ''), { big: true, sub: '이번 판 참가' }) + btn(g ? '광 팔기' : '쉬기', { t: 'sell', out: true }, 'orange' + (r && rec.out ? ' hint' : ''), { big: true, sub: g ? `광 ${g}장 × 2명 = +${g * 2}점` : '광이 없어 그냥 쉬어요' });
+  } else if (V.prompt && V.prompt.type === 'gj') {
     const gjc = V.cap[me].find(c => c.gj), o = V.gjOpt || [0, 0], r = rec && rec.t === 'gj';
     bar = dx + `<div class="hint-line">${gjc ? HW(gjc, 'f') : ''}<br><b>국진</b>(9월 술잔)을 어떻게 쓸까요?</div>` + btn('열끗으로', { t: 'gj', pi: false }, 'orange' + (r && !rec.pi ? ' hint' : ''), { big: true, sub: `지금 ${o[0]}점` }) + btn('쌍피로', { t: 'gj', pi: true }, 'green' + (r && rec.pi ? ' hint' : ''), { big: true, sub: `지금 ${o[1]}점` });
   } else if (V.prompt && V.prompt.type === 'go') {
     const r = rec && rec.t === 'go';
     bar = dx + btn('고!', { t: 'go', go: true }, 'pink' + (r && rec.go ? ' hint' : ''), { big: true, sub: `${V.go[me] + 1}고` }) + btn('스톱', { t: 'go', go: false }, 'yellow' + (r && !rec.go ? ' hint' : ''), { big: true, sub: `${myS.total}점으로 끝내기` });
   } else if (V.prompt && V.prompt.type === 'pick') bar = dx + `<div class="hint-line">바닥에서 <b>가져갈 패</b>를 누르세요</div>` + V.pick.map(c => btn(hwName(c), { t: 'pick', id: c.id }, 'white' + (rec && rec.pick === c.id ? ' hint' : ''))).join('');
-  else if (myTurn) {
-    if (V.bombSkip) bar += btn('더미 뒤집기', { t: 'flip' }, 'yellow', { big: true, sub: `폭탄 차례 ${V.bombSkip}번` });
-    if (sel) {
-      const same = V.hand.filter(x => x.m === sel.m), fm = V.floor.filter(x => x.m === sel.m);
+  else if (V.prompt && V.prompt.type === 'play') {
+    if (sel && sel.dummy) bar += `<div class="hint-line"><b>폭탄 카드</b>: 손패를 아끼고 더미만 뒤집어요</div>` + btn('폭탄 카드 쓰기', { t: 'play', id: sel.id }, 'red', { big: true });
+    else if (sel) {
+      const same = V.hand.filter(x => !x.dummy && x.m === sel.m), fm = V.floor.filter(x => x.m === sel.m);
       bar += `<div class="hint-line">${hwName(sel)} ${fm.length ? `→ 바닥 ${fm.length}장과 짝` : '→ 바닥에 놓기'}</div>`;
       if (same.length === 3 && fm.length === 1) bar += btn('폭탄!', { t: 'play', id: sel.id, bomb: true }, 'red' + (rec && rec.bomb ? ' hint' : ''), { sub: '3장 한꺼번에 · ×2' });
       if (same.length === 3 && fm.length === 0) bar += btn('흔들고 내기', { t: 'play', id: sel.id, shake: true }, 'purple' + (rec && rec.shake ? ' hint' : ''), { sub: '점수 ×2' });
       bar += btn('내기', { t: 'play', id: sel.id }, 'yellow', { big: true });
-    } else bar += `<div class="hint-line">패를 <b>끌어서 바닥에</b> 놓거나<br>눌러 고르고 <b>한 번 더</b> 누르면 내요</div>`;
+    } else bar += `<div class="hint-line">패를 <b>끌어서 바닥에</b> 놓거나<br>눌러 고르고 <b>한 번 더</b> 누르면 내요${V.hand.some(c => c.dummy) ? '<br><b>폭탄 카드</b>는 아무 때나 써요' : ''}</div>`;
     bar = dx + bar;
-  } else bar = `<div class="hint-line">${waitMsg(V)}</div>`;
+  } else bar = `<div class="hint-line">${V.out[me] && !V.over ? '구경 중… ' : ''}${waitMsg(V)}</div>`;
   return { table, bar };
 }
 function hwDxmBox(V) {
@@ -510,18 +699,18 @@ function hwDxmBox(V) {
   const r = d.rec;
   if (!r) return dxmBox(d, h + '상대 패가 다 보여요');
   if (r.pick) h += '빛나는 패를 가져가세요';
+  else if (r.t === 'sell') h += r.out ? '<b>광 팔기</b>가 이득이에요' : '<b>치는 게</b> 좋아요';
   else if (r.t === 'gj') h += `국진은 <b>${r.pi ? '쌍피' : '열끗'}</b>로 쓰는 게 좋아요`;
   else if (r.t === 'go') h += r.go ? `<b>고!</b> 끝까지 해 보면 <b>${d.v > 0 ? '+' : ''}${d.v}점</b>` : `<b>스톱</b>이 최선 (${d.v > 0 ? '+' : ''}${d.v}점)`;
-  else if (r.t === 'flip') h += '더미를 뒤집으세요';
   else h += `빛나는 패${r.bomb ? '로 <b>폭탄</b>' : r.shake ? '를 <b>흔들고</b>' : '를'} 내세요 → 끝까지 해 보면 <b>${d.v > 0 ? '+' : ''}${d.v}점</b>`;
   return dxmBox(d, h);
 }
 function hwOnUi(H, n, t, ui, V) {
   if (n.startsWith('sel:')) {
     const id = n.slice(4), c = V.hand.find(x => x.id === id); if (!c) return;
-    const same = V.hand.filter(x => x.m === c.m), fm = V.floor.filter(x => x.m === c.m);
+    const same = c.dummy ? [] : V.hand.filter(x => !x.dummy && x.m === c.m), fm = c.dummy ? [] : V.floor.filter(x => x.m === c.m);
     const special = same.length === 3 && fm.length <= 1;
-    if (ui.local.sel === id && !special) { ui.local.sel = null; ui.send({ t: 'play', id }); return; }
+    if (ui.local.sel === id && !special) { ui.local.sel = null; Sound.play('card'); ui.send({ t: 'play', id }); return; }
     if (ui.local.sel === id && special) return;
     ui.local.sel = id; Sound.play('click'); ui.rerender();
   }
@@ -531,13 +720,13 @@ function hwOnUi(H, n, t, ui, V) {
 let hwNoClick = 0;
 if (typeof document !== 'undefined' && document.addEventListener) document.addEventListener('click', e => { if (performance.now() < hwNoClick) { e.stopPropagation(); e.preventDefault(); } }, true);
 function hwBindDrag(V, ui) {
-  const hand = document.querySelector('#table .hw-hand'); if (!hand || !(V.prompt && V.prompt.type === 'play') || V.bombSkip) return;
+  const hand = document.querySelector('#table .hw-hand'); if (!hand || !(V.prompt && V.prompt.type === 'play')) return;
   hand.querySelectorAll('.hw[data-cid]').forEach(card => {
     card.addEventListener('pointerdown', e => {
       if (e.button > 0) return;
       const id = card.dataset.cid, c = V.hand.find(x => x.id === id); if (!c) return;
       const r = card.getBoundingClientRect(), x0 = e.clientX, y0 = e.clientY; let ghost = null, moved = false;
-      const grp = document.querySelector(`#table .hf-g[data-m="${c.m}"]`), floor = document.querySelector('#table .hw-mid');
+      const grp = c.dummy ? null : document.querySelector(`#table .hf-g[data-m="${c.m}"]`), floor = document.querySelector('#table .hw-mid');
       const over = ev => ev.clientY < hand.getBoundingClientRect().top - 6;
       const mv = ev => {
         if (!moved && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 9) return;
@@ -549,11 +738,13 @@ function hwBindDrag(V, ui) {
         window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up);
         if (!moved) return;
         hwNoClick = performance.now() + 350;
+        const gr = ghost ? ghost.getBoundingClientRect() : null;
         if (ghost) ghost.remove(); card.classList.remove('dragging'); if (grp) grp.classList.remove('tgt'); if (floor) floor.classList.remove('drop');
         if (ev.type === 'pointercancel' || !over(ev)) return;
-        const same = V.hand.filter(x => x.m === c.m), fm = V.floor.filter(x => x.m === c.m);
+        const same = c.dummy ? [] : V.hand.filter(x => !x.dummy && x.m === c.m), fm = c.dummy ? [] : V.floor.filter(x => x.m === c.m);
         if (same.length === 3 && fm.length <= 1) { ui.local.sel = id; Sound.play('click'); ui.rerender(); UI.toast('흔들기·폭탄을 고를 수 있어요'); return; }
-        ui.local.sel = null; Sound.play('card'); ui.send({ t: 'play', id });
+        ui.local.sel = null; if (gr && gr.width) ui.local.dropAt = { id, r: { x: gr.left, y: gr.top, w: gr.width, h: gr.height } };
+        ui.send({ t: 'play', id });
       };
       window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
     });
@@ -561,12 +752,18 @@ function hwBindDrag(V, ui) {
 }
 
 /* ---------- 두 게임 등록 ---------- */
-GAMES.gostop = makeHwatu({ id: 'gostop', name: '고스톱', icon: '1f3b4', color: 'red', tag: '3인 · 화투', n: 3, hand: 7, floor: 6, target: 3, pibak: 5, gobak: 'dok', chongtong: 5, threePpeok: 5 });
-GAMES.matgo = makeHwatu({ id: 'matgo', name: '맞고', icon: '1f3b4', color: 'orange', tag: '2인 · 화투', n: 2, hand: 10, floor: 8, target: 7, pibak: 7, gobak: 'x2', chongtong: 10, threePpeok: 10 });
+GAMES.gostop = makeHwatu({ id: 'gostop', name: '고스톱', icon: '1f3b4', color: 'red', tag: '2~5인 · 화투', minP: 2, maxP: 5, goal: '먼저 3점(2인은 7점) 내고 스톱' });
+GAMES.matgo = makeHwatu({ id: 'matgo', name: '맞고', icon: '1f3b4', color: 'orange', tag: '2인 · 화투', minP: 2, maxP: 2, goal: '먼저 7점 내고 스톱' });
 for (const id of ['gostop', 'matgo']) {
   const H = GAMES[id];
   H.render = (V, ui) => hwRender(H, V, ui);
   H.onUi = (n, t, ui, V) => hwOnUi(H, n, t, ui, V);
   H.dxm = (S, me, pr) => hwDxm(H, S, me, pr);
-  H.afterRender = (V, ui) => { if (!V.prompt || V.prompt.type !== 'play') ui.local.sel = null; hwBindDrag(V, ui); };
+  H.afterRender = (V, ui, ev) => {
+    if (!V.prompt || V.prompt.type !== 'play') ui.local.sel = null;
+    const e = ev && ev.find(x => x.t === 'hws');
+    if (e && typeof document !== 'undefined' && speedF() > .1 && document.querySelector('#table .hw-wrap')) {
+      const rest = ev.filter(x => x.t !== 'hws'); ev.length = 0; hwSeq(V, ui, e, rest);
+    } else hwBindDrag(V, ui);
+  };
 }

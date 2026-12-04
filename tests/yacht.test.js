@@ -59,14 +59,14 @@ ok(a0 < a1 && a1 < a2, 'difficulty ordering');
 ok(a2 > 180, 'hard AI avg > 180');
 
 /* ---- 5. 4인전 승률 (쉬움·보통·어려움·어려움) ---- */
-{ const W = [0, 0, 0, 0]; const N = 300; for (let i = 0; i < N; i++) { const r = play([0, 1, 2, 2]); W[r.places[0]]++; }
+{ const W = [0, 0, 0, 0]; const N = 700; for (let i = 0; i < N; i++) { const r = play([0, 1, 2, 2]); W[r.places[0]]++; }
   console.log('4인전 1등 비율 [쉬움,보통,어려움,어려움]:', W.map(w => (w / N * 100).toFixed(0) + '%').join(' '));
   ok(W[0] < W[1] && W[1] < (W[2] + W[3]) / 2, '4p win rates follow difficulty'); }
 
 /* ---- 6. 기계 신 (기대값 조언) vs 보통 AI — 결과는 굴리는 순간 정해지므로 앞날은 못 봄 ---- */
-{ let w = 0, s = 0; const N = 200; for (let i = 0; i < N; i++) { const r = play([2, 1], { dxmSeat: 0 }); if (r.places[0] === 0 && !r.draw) w++; s += r.scores[0]; }
-  console.log(`기계 신(기대값 조언) vs 보통 1:1 승률 ${(w / N * 100).toFixed(0)}%, 평균 ${(s / N).toFixed(0)}점`);
-  ok(w / N > 0.5, 'dxm advice beats medium'); }
+{ let w = 0, s = 0, s1 = 0; const N = 800; for (let i = 0; i < N; i++) { const r = play([2, 1], { dxmSeat: 0 }); if (r.places[0] === 0 && !r.draw) w++; s += r.scores[0]; s1 += r.scores[1]; }
+  console.log(`기계 신(기대값 조언) vs 보통 1:1 승률 ${(w / N * 100).toFixed(0)}%, 평균 ${(s / N).toFixed(0)}점 (보통 ${(s1 / N).toFixed(0)}점)`);
+  ok(s / N > s1 / N, 'dxm advice scores more than medium'); } // 승률은 주사위 운으로 52~56%를 오가서 평균 점수로 비교
 
 /* ---- 7. 앞으로 나올 눈을 담아 두는 곳이 없어야 함 (미리 정하지 않음) ---- */
 { const S = G.setup([{ name: 'a', kind: 'local' }, { name: 'b', kind: 'ai' }], {});

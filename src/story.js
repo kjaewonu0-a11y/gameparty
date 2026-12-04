@@ -113,7 +113,7 @@ async function stChapter() {
   const prize = 100 * (k + 1) + (st.v === 4 ? 200 : 0); Save.addCoins(prize); Sound.play('win'); UI.confetti();
   st.ch++; Save.save();
   if (st.ch >= ST_CH.length) return stEnding();
-  await UI.modal({ icon: '1f3c6', title: `${k + 1}장 클리어!`, html: `<p>${esc(o0[1])}: “${esc(RNG.pick((PERS[o0[2]] || PERS.cool).lose))}”</p><p class="big-num good">+${prize}</p>${st.v === 4 ? '<p class="small">후원자가 응원 코인 200개를 더 보냈어요!</p>' : ''}${st.v === 1 ? `<p class="small">기억 조각 ${st.ch}/7이 돌아왔다.</p>` : ''}`, cls: 'result', buttons: [{ label: '다음 장으로', v: true, cls: 'yellow' }] });
+  await UI.modal({ icon: '1f3c6', title: `${k + 1}장 클리어!`, html: `<p>${esc(o0[1])}: “${esc(RNG.pick((PERS[o0[2]] || PERS.cool).lose))}”</p><p class="big-num good">+${prize}</p>${st.v === 4 ? '<p class="small">후원자가 응원 코인 200개를 더 보냈어요!</p>' : ''}${st.v === 1 ? `<p class="small">기억 조각 ${st.ch}/7이 돌아왔다.</p>` : ''}`, cls: 'result', sticky: true, buttons: [{ label: '다음 장으로', v: true, cls: 'yellow' }] });
   scrStory();
 }
 async function stEnding() {
@@ -121,7 +121,7 @@ async function stEnding() {
   const stars = st.loss === 0 ? 3 : st.loss <= 2 ? 2 : 1, key = stKey(st);
   Save.d.endings[key] = Math.max(Save.d.endings[key] || 0, stars); Save.d.story = null; Save.addCoins(1000); Save.save();
   UI.fx('yakuman', '엔딩!', '1f3c6');
-  await UI.modal({ icon: s[1], title: `${s[0]} · ${v[0]} 엔딩`, html: `<p>${fill(v[4], vars)}</p><p class="st-stars">${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}</p><p class="big-num good">+1,000</p><p class="small">엔딩 도감에 기록됐어요.</p>`, cls: 'result', buttons: [{ label: '확인', v: true, cls: 'yellow' }] });
+  await UI.modal({ icon: s[1], title: `${s[0]} · ${v[0]} 엔딩`, html: `<p>${fill(v[4], vars)}</p><p class="st-stars">${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}</p><p class="big-num good">+1,000</p><p class="small">엔딩 도감에 기록됐어요.</p>`, cls: 'result', sticky: true, buttons: [{ label: '확인', v: true, cls: 'yellow' }] });
   scrStory();
 }
 function stBook() {

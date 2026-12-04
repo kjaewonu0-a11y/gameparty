@@ -42,7 +42,7 @@ function play(id, lvs, { dxm = -1, check = true } = {}) {
     if (pr.seat === dxm) { const d = G.dxm(St, pr.seat, pr); if (d && d.rec) a = d.rec.pick ? { t: 'pick', id: d.rec.pick } : d.rec; }
     if (!a) a = G.ai(St, pr.seat, pr, lvs[pr.seat]);
     if (G.act(St, pr.seat, a, pr) === false) throw new Error('invalid ' + JSON.stringify(a) + ' phase ' + St.phase);
-    if (check) { const tot = St.deck.length + St.floor.length + St.hands.reduce((x, h) => x + h.length, 0) + St.cap.reduce((x, c) => x + c.length, 0) + St.limbo.length; if (tot !== 48) throw new Error('card count ' + tot); }
+    if (check) { const tot = St.deck.length + St.floor.length + St.hands.reduce((x, h) => x + h.filter(c => !c.dummy).length, 0) + St.cap.reduce((x, c) => x + c.length, 0) + St.limbo.length + (St.sitCards || []).length; if (tot !== 48) throw new Error('card count ' + tot); }
     if (++steps > 500) throw new Error('no end');
   }
   return { r: G.result(St), S: St };
@@ -68,6 +68,45 @@ for (const [id, n] of [['matgo', 2], ['gostop', 3]]) {
   ok(dw / M > 1.3 / n, id + ' dxm strong');
 }
 
+/* 3-2. 고스톱 인원 2·4·5명 (광 팔기) */
+for (const n of [2, 4, 5]) {
+  let zero = true, bad = 0, nag = 0, sold = 0, N = 600, sunOut = 0, gw = 0;
+  const lv = [2, 1, 1, 0, 0].slice(0, n);
+  for (let i = 0; i < N; i++) {
+    const { r, S: St } = play('gostop', lv);
+    if (r.pts.reduce((a, b) => a + b, 0) !== 0) zero = false;
+    if (r.nagari) nag++;
+    const outs = St.out.filter(Boolean).length; if (outs !== Math.max(0, n - 3)) bad++;
+    if (St.out[St.sun]) sunOut++;
+    if (St.out.some((o, k) => o && St.sold[k])) sold++;
+    if (n > 3 && St.out.some((o, k) => o && r.pts[k] !== St.sold[k] * 2)) gw++;
+  }
+  ok(zero, `gostop ${n}p zero-sum`); ok(!bad, `gostop ${n}p sitters = ${n - 3}`); ok(!sunOut, `gostop ${n}p 선은 안 쉼`); ok(!gw, `gostop ${n}p 광값 = 광 × 2명`);
+  console.log(`gostop ${n}명: 나가리 ${(nag / N * 100).toFixed(1)}% · 광 판 판 ${(sold / N * 100).toFixed(0)}%`);
+  ok(GAMES.gostop.setup(lv.map((l, k) => ({ name: 'p' + k, kind: 'ai', level: l })), {}).rule.target === (n === 2 ? 7 : 3), `gostop ${n}p target`);
+}
+/* 3-3. 폭탄 → 폭탄 카드 2장, 원할 때 쓰기 · 연출 이벤트 */
+{ const G = GAMES.gostop; let done = 0, dummyUsed = 0, hws = 0;
+  for (let t = 0; t < 400 && done < 20; t++) {
+    const St = G.setup([0, 1, 2].map(k => ({ name: 'p' + k, kind: 'ai', level: 2 })), {}); if (St.over) continue;
+    // 0번에게 폭탄 패를 만들어 줌: 바닥 첫 패와 같은 달 3장을 손에
+    const f = St.floor[0], all = [...St.deck, ...St.hands[1], ...St.hands[2], ...St.hands[0]];
+    const same = all.filter(c => c.m === f.m && c.id !== f.id); if (same.length !== 3) continue;
+    const rest = all.filter(c => c.m !== f.m);
+    St.hands[0] = [...same, ...rest.splice(0, 4)]; St.hands[1] = rest.splice(0, 7); St.hands[2] = rest.splice(0, 7); St.deck = rest; St.turn = 0; St.instant = null; St.over = false;
+    const ev = G.act(St, 0, { t: 'play', id: same[0].id, bomb: true });
+    if (ev === false) continue;
+    done++;
+    ok(St.hands[0].filter(c => c.dummy).length === 2 && St.hands[0].length === 6, 'bomb gives 2 dummy cards');
+    if (ev.some(e => e.t === 'hws' && e.played.length === 3)) hws++;
+    // 끝까지: 더미·손패 수가 맞아 멈추지 않아야
+    let steps = 0;
+    while (!St.over && steps++ < 200) { const pr = G.next(St); const a = G.ai(St, pr.seat, pr, 2); if (pr.seat === 0 && a.t === 'play' && St.hands[0].find(c => c.id === a.id && c.dummy)) dummyUsed++; if (G.act(St, pr.seat, a) === false) throw new Error('bad act'); }
+    ok(St.over && St.hands.every(h => !h.length || St.winner >= 0), 'bomb game ends cleanly');
+  }
+  ok(done >= 10 && hws === done, 'bomb scenarios ' + done + ' hws ' + hws); ok(dummyUsed > 0, 'AI uses dummy cards ' + dummyUsed);
+  // 사람이 원할 때 폭탄 카드 쓰기
+}
 /* 4. AI가 남의 손패·더미를 안 보는지: 그것만 바꿔도 결정이 같아야 함 */
 { const G = GAMES.matgo; let same = 0, T = 300; const f0 = RNG.float; RNG.float = () => .5;
   for (let t = 0; t < T; t++) {

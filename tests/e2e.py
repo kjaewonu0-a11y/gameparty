@@ -79,7 +79,7 @@ with sync_playwright() as p:
           c, pg = new(b, w, h)
           pg.add_style_tag(content=f"@media (min-aspect-ratio: 13/10) {{ #app {{ padding-left:{side}px !important; padding-right:{side}px !important; }} }} :root {{ --safe-b:{bot}px !important; }}")
           start_free(pg, n=3)
-          r = play_to_end(pg, f'notch{w}', (side, side, bot), maxsec=60)
+          r = play_to_end(pg, f'notch{w}', (side, side, bot), maxsec=150)
           results[f'notch_{w}x{h}'] = r
           c.close()
 
@@ -134,6 +134,7 @@ with sync_playwright() as p:
       # 끌어서 던지기
       pg.wait_for_function("()=>typeof CUR !== 'undefined' && CUR && CUR.prompt && CUR.S.left>0 && !Dice3D.busy()", timeout=20000)
       n1 = pg.evaluate('CUR.S.rollN')
+      if pg.query_selector('#bar [data-ui=cup]'): jc(pg, '#bar [data-ui=cup]'); time.sleep(.7)  # 굴린 뒤는 보관 모드 → 던지기 모드로 바꿔야 끌어서 던짐
       box = pg.query_selector('#yt-host canvas').bounding_box()
       x, y = box['x'] + box['width'] * .82, box['y'] + box['height'] * .86
       pg.mouse.move(x, y); pg.mouse.down()

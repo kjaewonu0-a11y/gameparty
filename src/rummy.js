@@ -224,7 +224,7 @@ function rmWork(V, ui) {
   return L.rm;
 }
 function rmRender(V, ui) {
-  const myTurn = !!(V.prompt && V.prompt.seat === V.me) && !V.over, me = V.me, L = ui.local;
+  const myTurn = !!V.prompt && !V.over, me = V.me, L = ui.local; // 화면의 prompt는 내 차례일 때만 있음
   const W = myTurn ? rmWork(V, ui) : { sets: V.table, hand: V.hand, sel: [], fromHand: new Set() };
   const sel = new Set(W.sel), lastS = new Set(V.last), sortMode = L.rmSort || 'n';
   const rec = V.dxm && V.dxm.rec;
@@ -247,7 +247,7 @@ function rmRender(V, ui) {
     const allOk = W.sets.every(s => rmCheck(s).ok), can = played && allOk && (V.melded[me] || newVal >= 30);
     if (rec) { const nUse = rec.t === 'commit' ? rec.sets.flat().filter(id => V.hand.some(x => x.id === id)).length : 0; bar += dxmBox(V.dxm, rec.t === 'draw' ? '이번엔 <b>뽑는</b> 게 좋아요' : `<b>${nUse}장</b>을 내려놓을 수 있어요` + btn('기계 신 배치로', null, 'purple', { ui: 'dxapply' })); }
     bar += btn(`${img('2705', 'ic')} 확정`, null, 'yellow', { ui: 'commit', disabled: !can, sub: played ? (allOk ? (V.melded[me] || newVal >= 30 ? '내려놓기' : '30점이 안 돼요') : '빨간 세트를 고쳐요') : '타일을 놓아요' });
-    if (played) bar += btn('되돌리기', null, 'white', { ui: 'undo' });
+    if (played) bar += btn('되돌리기', null, 'white', { ui: 'undo' }) + btn(`${img('1f4e6', 'ic')} ${V.poolN ? '뽑기' : '넘어가기'}`, { t: 'draw' }, 'white', { sub: '놓은 건 되돌려요' }); // 놓다가 마음이 바뀌면 바로 뽑고 끝내기
     else bar += btn(`${img('1f4e6', 'ic')} ${V.poolN ? '한 장 뽑기' : '넘어가기'}`, { t: 'draw' }, 'white');
     bar += btn(sortMode === 'n' ? '777 정렬' : '789 정렬', null, 'white', { ui: 'sort', sub: '바꾸기' });
     bar += `<div class="hint-line"><small>타일을 눌러 고르고 <b>+</b>를 눌러 옮겨요</small></div>`;
@@ -256,7 +256,7 @@ function rmRender(V, ui) {
 }
 GAMES.rummy.render = rmRender;
 GAMES.rummy.onUi = function (n, t, ui, V) {
-  if (!(V.prompt && V.prompt.seat === V.me)) return;
+  if (!V || !V.prompt || V.over) return;
   const W = rmWork(V, ui), me = V.me;
   const where = id => { const h = W.hand.findIndex(x => x.id === id); if (h >= 0) return { h }; for (let i = 0; i < W.sets.length; i++) { const k = W.sets[i].findIndex(x => x.id === id); if (k >= 0) return { s: i, k }; } return null; };
   const pull = id => { const w = where(id); if (!w) return null; if (w.h != null) return W.hand.splice(w.h, 1)[0]; return W.sets[w.s].splice(w.k, 1)[0]; };

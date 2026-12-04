@@ -2,7 +2,7 @@
 /* =========================================================
    화면: 타이틀 · 홈 · 일반 플레이 · 스토리 · 함께하기 · 규칙서 · 설정
    ========================================================= */
-const APP_VER = '1.0';
+const APP_VER = '1.1';
 const DIFF_KO = ['쉬움', '보통', '어려움'];
 const App = { back: null };
 let DLG = null;
@@ -132,7 +132,7 @@ async function playFree(gid, cfg) {
   if (pp) {
     net = Math.max(-Save.d.coins, Math.round(res.pts[0] * cfg.stake)); Save.addCoins(net);
     cfg.carry = res.nagari ? (cfg.carry || 1) * 2 : 1; cfg.sun = res.nagari ? cfg.sun : res.winner;
-    title = res.nagari ? '나가리!' : res.winner === 0 ? '승리!' : '패배…';
+    title = res.nagari ? '나가리!' : res.winner === 0 ? '승리!' : res.sat && res.sat[0] ? '광 팔고 구경' : '패배…';
   } else {
     const team = res.winTeam != null, won = team ? res.winTeam === 0 : place === 1; // 팀전: 나는 0번 자리 = 청팀
     const mult = !team && res.draw && res.scores[0] === res.scores[res.places[0]] ? 1 : won ? (team ? 2 : n) : 0;
@@ -142,7 +142,7 @@ async function playFree(gid, cfg) {
   if (net !== 0) Save.stat(gid, net > 0);
   if (net > 0) { Sound.play('win'); UI.confetti(); } else if (net < 0) Sound.play('lose');
   const v = await UI.modal({
-    icon: net > 0 ? '1f3c6' : net >= 0 ? '1f642' : '1f62d', title, cls: 'result',
+    icon: net > 0 ? '1f3c6' : net >= 0 ? '1f642' : '1f62d', title, cls: 'result', sticky: true,
     html: `${(pp || res.winTeam != null) && res.note ? `<p class="res-note">${res.note}</p>` : ''}${placesList(res, players, 0)}<p class="big-num ${net >= 0 ? 'good' : 'bad'}">${net >= 0 ? '+' : ''}${fmt(net)}</p><p>보유 코인 ${fmt(Save.d.coins)}${pp && cfg.carry > 1 ? ` · 다음 판 ×${cfg.carry}` : ''}</p>`,
     buttons: [{ label: '목록', v: false, cls: 'white' }, { label: '한 판 더!', v: true, cls: 'yellow' }],
   });
@@ -153,7 +153,7 @@ async function playFree(gid, cfg) {
 }
 function placesList(res, players, me = -1) {
   if (!res.places || players.length < 2) return res.note ? `<p class="res-note">${res.note}</p>` : '';
-  return `<ol class="places">${res.places.map((s, k) => `<li class="${s === me ? 'me' : ''}"><i>${k + 1}</i>${img(players[s].av)}<span>${esc(players[s].name)}</span>${res.scores ? `<b>${res.scores[s]}점</b>` : ''}</li>`).join('')}</ol>`;
+  return `<ol class="places">${res.places.map((s, k) => `<li class="${s === me ? 'me' : ''}"><i>${k + 1}</i>${img(players[s].av)}<span>${esc(players[s].name)}</span>${res.fmt ? `<b>${res.fmt[s]}</b>` : res.scores ? `<b>${res.scores[s]}점</b>` : ''}</li>`).join('')}</ol>`;
 }
 
 /* 스토리 모드는 story.js */

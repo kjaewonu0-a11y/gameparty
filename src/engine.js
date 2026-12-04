@@ -182,13 +182,14 @@ const UI = {
     requestAnimationFrame(() => t.classList.add('on'));
     setTimeout(() => { t.classList.remove('on'); setTimeout(() => t.remove(), 300); }, TURBO ? 200 : ms);
   },
-  modal({ title = '', icon = '', html = '', buttons = [{ label: '확인', v: true, cls: 'yellow' }], dismiss = null, cls = '', onOpen = null } = {}) {
+  modal({ title = '', icon = '', html = '', buttons = [{ label: '확인', v: true, cls: 'yellow' }], dismiss = null, cls = '', onOpen = null, sticky = false } = {}) {
+    if (this._modal && this._modal.sticky && !sticky) return Promise.resolve(dismiss); // 결과 창은 늦게 눌린 다른 창이 덮어 닫지 못하게
     if (this._modal) this._modal.done(this._modal.dismiss);
     return new Promise(res => {
       const wrap = el('div', 'modal-wrap');
       wrap.innerHTML = `<div class="modal ${cls}">${icon ? `<div class="m-icon">${img(icon)}</div>` : ''}${title ? `<h2>${title}</h2>` : ''}<div class="m-body">${html}</div><div class="m-btns"></div></div>`;
       const bx = $('.m-btns', wrap);
-      const m = { wrap, dismiss, done: null };
+      const m = { wrap, dismiss, sticky, done: null };
       m.done = v => { if (this._modal === m) this._modal = null; wrap.classList.add('out'); setTimeout(() => wrap.remove(), 180); res(v); };
       buttons.forEach(b => { const e = el('button', 'btn ' + (b.cls || 'white'), b.label); e.onclick = () => { Sound.play('click'); m.done(typeof b.v === 'function' ? b.v(wrap) : b.v); }; bx.appendChild(e); });
       if (dismiss !== null) wrap.addEventListener('click', e => { if (e.target === wrap) m.done(dismiss); });
