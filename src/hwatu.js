@@ -591,7 +591,7 @@ function hwTable(V, ui, st) {
   const mine = V.out[me] ? `<div class="hw-mine out" data-seat="${me}"><span class="av">${img(V.P[me].av)}</span><b class="hw-outme">${soldTxt(me)}</b></div>`
     : `<div class="hw-mine${turnOf === me && !V.over ? ' turn' : ''}" data-seat="${me}">${scoreBox(me, true)}${hwCapHTML(V.cap[me], 'c', myS, mk.seat === me ? mk.got : null)}${myS.parts.length ? `<div class="hw-parts">${myS.parts.map(p => `<i>${p[0]} <b>${p[1]}</b></i>`).join('')}</div>` : ''}</div>`;
   return `<div class="hw-wrap n${n}${st ? ' anim' : ''}">
-    <div class="hw-opps">${opps}</div>
+    <div class="hw-opps${n >= 4 ? ' many' : ''}">${opps}</div>
     <div class="hw-mid"><div class="hw-deck">${HW(null, 'f')}<small>${V.deckN}</small></div><div class="hw-floor">${floorHTML || '<span class="hw-empty">바닥이 비었어요</span>'}</div><div class="msg">${msg}</div></div>
     ${mine}
     <div class="hw-hand" style="--hn:${Math.max(7, V.hand.length)}">${hand}</div></div>`;

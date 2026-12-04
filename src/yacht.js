@@ -260,7 +260,8 @@ GAMES.yacht.render = function (V) {
 GAMES.yacht.afterRender = function (V, ui) {
   const host = document.getElementById('yt-host'); if (!host || typeof Dice3D === 'undefined') return;
   Dice3D.attach(host);
-  Dice3D.sync(V, ui, { rec: V.dxm && V.dxm.rec && V.dxm.rec.mask, onSettle: r => ySettle(V, r) });
+  if (V.over) BGM.stop(); else BGM.play('yacht'); // 배경음악: 던지는 순간 끊겼다가 눈이 확정되면 끊긴 자리부터
+  Dice3D.sync(V, ui, { rec: V.dxm && V.dxm.rec && V.dxm.rec.mask, onThrow: () => BGM.hold(), onSettle: r => { BGM.resume(); ySettle(V, r); } });
 };
 GAMES.yacht.onUi = function (n, t, ui, V) { Sound.play('click'); if (n === 'motion') Dice3D.askPerm(false); if (n === 'cup') Dice3D.scoop(); if (n === 'uncup') Dice3D.uncup(); if (n === 'ysc' || n.startsWith('ysc:')) yScoreSheet(V, ui, n.slice(4) || null); };
 /** 점수 기록 창: 칸을 크게 보여 주고, 고른 뒤 한 번 더 확인해야 기록 (손가락 실수 방지) */

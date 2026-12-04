@@ -374,6 +374,7 @@ const Dice3D = (() => {
 
   /* ---------- 던지기 흐름: (모으기) → (자동이면 흔들기) → 미리 계산 → 재생 ---------- */
   function startThrow(roll, auto) {
+    if (hooks.onThrow) { try { hooks.onThrow(roll); } catch (e) { console.error(e); } }
     if (anim) { if (anim.phase === 'throw') { anim.t0 = -1e9; stepAnim(performance.now()); } else anim = null; }
     clearTimeout(gatherTimer);
     const idxs = roll.which.slice();
@@ -659,7 +660,7 @@ const Dice3D = (() => {
     const mine = !!(V.prompt && !V.over);
     const tk = V.turn + ':' + V.round;
     if (mode === '2d') {
-      if (V.roll && V.roll.id !== lastRoll) { lastRoll = V.roll.id; d2roll = V.roll; d2armed = false; d2t = performance.now() + (TURBO ? 0 : 650); setTimeout(() => { if (hooks.onSettle) hooks.onSettle(V.roll); ui && ui.rerender(); }, TURBO ? 0 : 680); }
+      if (V.roll && V.roll.id !== lastRoll) { lastRoll = V.roll.id; if (hooks.onThrow) { try { hooks.onThrow(V.roll); } catch (e) { console.error(e); } } d2roll = V.roll; d2armed = false; d2t = performance.now() + (TURBO ? 0 : 650); setTimeout(() => { if (hooks.onSettle) hooks.onSettle(V.roll); ui && ui.rerender(); }, TURBO ? 0 : 680); }
       interactive = mine && V.left > 0 && !(V.rolled && V.keep.every(Boolean)) && !busy();
       if (interactive) listenMotion();
       draw2d(); return;

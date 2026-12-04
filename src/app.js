@@ -79,7 +79,7 @@ async function runMatch(gid, players, opts, { title, onBack, right = '' } = {}) 
   tableShell(gid, title || GAMES[gid].name, () => (onBack ? onBack(m) : leaveConfirm(m)), right);
   try { return await m.run(); }
   catch (e) { if (e === ABORT) return null; console.error(e); UI.toast('오류가 났어요: ' + e.message); return null; }
-  finally { if (CUR === m) CUR = null; }
+  finally { if (CUR === m) CUR = null; BGM.stop(); }
 }
 async function leaveConfirm(m, msg = '지금 나가면 이번 판은 무효예요.') {
   const v = await UI.modal({ icon: '1f6aa', title: '게임에서 나갈까요?', html: `<p>${msg}</p>`, buttons: [{ label: '계속하기', v: false, cls: 'white' }, { label: '나가기', v: true, cls: 'pink' }], dismiss: false });
@@ -153,7 +153,7 @@ async function playFree(gid, cfg) {
 }
 function placesList(res, players, me = -1) {
   if (!res.places || players.length < 2) return res.note ? `<p class="res-note">${res.note}</p>` : '';
-  return `<ol class="places">${res.places.map((s, k) => `<li class="${s === me ? 'me' : ''}"><i>${k + 1}</i>${img(players[s].av)}<span>${esc(players[s].name)}</span>${res.fmt ? `<b>${res.fmt[s]}</b>` : res.scores ? `<b>${res.scores[s]}점</b>` : ''}</li>`).join('')}</ol>`;
+  return `<ol class="places${res.places.length >= 4 ? ' many' : ''}">${res.places.map((s, k) => `<li class="${s === me ? 'me' : ''}"><i>${k + 1}</i>${img(players[s].av)}<span>${esc(players[s].name)}</span>${res.fmt ? `<b>${res.fmt[s]}</b>` : res.scores ? `<b>${res.scores[s]}점</b>` : ''}</li>`).join('')}</ol>`;
 }
 
 /* 스토리 모드는 story.js */
@@ -221,18 +221,31 @@ function scrSettings() {
       <div class="field"><label>AI 난이도 <small>(스토리·일반 기본값)</small></label>${seg('diff', DIFF_KO, d.diff)}</div>
       <div class="field"><label>게임 속도</label>${seg('speed', ['보통', '빠르게'], d.speed === 2 ? 1 : 0)}</div>
       <div class="field"><label>효과음</label>${seg('sound', ['켜기', '끄기'], d.sound ? 0 : 1)}</div>
+      <div class="field"><label>배경음악 <small>(야추)</small></label>${seg('bgm', ['켜기', '끄기'], d.bgm !== false ? 0 : 1)}</div>
+      ${window.Android ? '' : `<div class="field"><label>야추 음악 <small>(내 파일은 이 기기에만 저장돼요)</small></label>${seg('bgmsrc', ['기본 곡', '내 파일'], d.bgmMine ? 1 : 0)}<div class="data-row"><button class="btn white sm" id="bgm-pick">음악 파일 고르기</button><span id="bgm-name" class="small"></span></div><input type="file" id="bgm-file" accept="audio/*" hidden></div>`}
       <div class="field"><label>흔들어서 굴리기 <small>(동작 센서)</small></label>${seg('shake', ['켜기', '끄기'], d.shake ? 0 : 1)}</div>
       <div class="field data"><label>데이터 <small>(다른 기기로 옮기기)</small></label><div class="data-row">
         <button class="btn blue sm" id="bk-out">백업 코드 만들기</button><button class="btn green sm" id="bk-in">백업 코드 넣기</button><button class="btn white sm" id="reset">초기화</button></div></div>
     </div>
-    <div class="credits"><b>게임 파티! v${APP_VER}</b><br><b>무료 에셋 · 라이선스</b><br>캐릭터·아이콘: Microsoft Fluent Emoji 3D (MIT)<br>글꼴: 주아체 Jua (SIL Open Font License 1.1)<br>3D: three.js (MIT) · 물리: cannon-es (MIT)<br>화투 그림: Louie Mantia의 하나후다 덱(위키백과), dotty-dev 색 보정판 (CC BY-SA 4.0, 크기만 줄임)<br>마작패 그림: FluffyStuff riichi-mahjong-tiles (CC0 퍼블릭 도메인)<br>주사위·윷·말판·숫자 타일 그림·효과음: 앱 안에서 직접 그림·합성</div></div>`);
+    <div class="credits"><b>게임 파티! v${APP_VER}</b><br><b>무료 에셋 · 라이선스</b><br>캐릭터·아이콘: Microsoft Fluent Emoji 3D (MIT)<br>글꼴: 주아체 Jua (SIL Open Font License 1.1)<br>3D: three.js (MIT) · 물리: cannon-es (MIT)<br>화투 그림: Louie Mantia의 하나후다 덱(위키백과), dotty-dev 색 보정판 (CC BY-SA 4.0, 크기만 줄임)<br>마작패 그림: FluffyStuff riichi-mahjong-tiles (CC0 퍼블릭 도메인)<br>주사위·윷·말판·숫자 타일 그림·효과음·배경음악: 앱 안에서 직접 그리고 작곡·합성</div></div>`);
   $('#nm').addEventListener('change', e => {
     const was = dxmOn(); d.name = e.target.value.trim().slice(0, 8) || '플레이어'; Save.save();
     if (!was && dxmOn()) { Sound.play('win'); UI.confetti(); UI.modal({ icon: '1f52e', title: '데우스 엑스 마키나 강림', html: '<p>기계 신이 당신 편이 되었습니다.<br>혼자 하는 게임(일반·스토리)에서 앞으로 나올 눈과 숨은 패를 꿰뚫어 보고 최선의 수를 알려 줘요.</p><p class="m-note">함께하기(한 기기·온라인)에서는 잠들어 있어요.</p>', buttons: [{ label: '신의 가호를!', v: true, cls: 'purple' }], cls: 'dxm-reveal' }); }
     else if (was && !dxmOn()) UI.toast('기계 신이 떠났다…');
   });
   $$('.avpick button').forEach(b => b.onclick = () => { d.av = b.dataset.av; Save.save(); $$('.avpick button').forEach(x => x.classList.toggle('on', x === b)); Sound.play('pop'); });
-  bindSeg($('.settings'), (k, i) => { if (k === 'diff') d.diff = i; if (k === 'speed') d.speed = i ? 2 : 1; if (k === 'sound') d.sound = i === 0; if (k === 'shake') { d.shake = i === 0; if (d.shake && typeof Dice3D !== 'undefined') Dice3D.askPerm(false); } Save.save(); });
+  bindSeg($('.settings'), (k, i) => { if (k === 'diff') d.diff = i; if (k === 'speed') d.speed = i ? 2 : 1; if (k === 'sound') d.sound = i === 0; if (k === 'bgm') { d.bgm = i === 0; if (!d.bgm) BGM.stop(); } if (k === 'bgmsrc') { d.bgmMine = i === 1; const bn = $('#bgm-name'); if (d.bgmMine && !(bn && bn.dataset.has)) $('#bgm-pick').click(); } if (k === 'shake') { d.shake = i === 0; if (d.shake && typeof Dice3D !== 'undefined') Dice3D.askPerm(false); } Save.save(); });
+  const bn = $('#bgm-name'), bf = $('#bgm-file');
+  if (bn) BGM.idb('get', 'bgm').then(r => { if (r && r.name) { bn.textContent = r.name; bn.dataset.has = '1'; } else bn.textContent = '고른 파일 없음'; }).catch(() => { bn.textContent = ''; });
+  if (bf) {
+    $('#bgm-pick').onclick = () => bf.click();
+    bf.onchange = async () => {
+      const f = bf.files && bf.files[0]; if (!f) return;
+      if (f.size > 20e6) return UI.toast('20MB 이하 파일만 돼요');
+      try { await BGM.saveMine(f); d.bgmMine = true; Save.save(); UI.toast('야추 배경음악을 바꿨어요'); scrSettings(); }
+      catch (e) { UI.toast('재생할 수 없는 파일이에요'); }
+    };
+  }
   $('#bk-out').onclick = () => backupOut();
   $('#bk-in').onclick = () => backupIn();
   $('#reset').onclick = async () => {

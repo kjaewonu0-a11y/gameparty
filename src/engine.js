@@ -64,7 +64,7 @@ function fill(tpl, vars) { return String(tpl).replace(/\{(\w+)(?::([^}]+))?\}/g,
 /* ---------- 저장 ---------- */
 const Save = {
   key: 'gameparty.save.v1', d: null,
-  def() { return { coins: 1000, name: '플레이어', av: '1f60e', sound: true, diff: 1, speed: 1, shake: true, stats: {}, story: null, endings: {}, seenHelp: {} }; },
+  def() { return { coins: 1000, name: '플레이어', av: '1f60e', sound: true, bgm: true, bgmMine: false, diff: 1, speed: 1, shake: true, stats: {}, story: null, endings: {}, seenHelp: {} }; },
   load() { let s = null; try { s = JSON.parse(localStorage.getItem(this.key) || 'null'); } catch (e) { } this.d = Object.assign(this.def(), s || {}); if (!this.d.stats) this.d.stats = {}; if (!this.d.endings) this.d.endings = {}; },
   save() { try { localStorage.setItem(this.key, JSON.stringify(this.d)); } catch (e) { } },
   stat(id, win) { const s = this.d.stats[id] || (this.d.stats[id] = { w: 0, l: 0 }); win ? s.w++ : s.l++; this.save(); },
@@ -175,6 +175,109 @@ const Sound = {
 };
 
 /* ---------- UI 공통 ---------- */
+/* ---------- 배경음악: 앱이 직접 합성하는 오리지널 곡 (또는 사용자가 고른 내 기기 파일) ----------
+   hold() 하면 그 자리에서 멈추고, resume() 하면 멈춘 자리부터 이어서 나온다 (야추: 던지는 순간 ~ 눈 확정). */
+const BGM_SONG = (() => {
+  // 120 BPM · 8마디 · 8분음표 64칸. 화음은 F장조 진행, 멜로디는 이 앱을 위해 새로 쓴 것
+  const CH = { F: [53, 57, 60, 64], Dm: [50, 53, 57, 60], Gm: [55, 58, 62, 65], C7: [52, 55, 58, 60], Bb: [53, 57, 58, 62], F6: [53, 57, 60, 62] };
+  const bars = [['F', 41], ['Dm', 38], ['Gm', 43], ['C7', 36], ['F', 41], ['Bb', 46], ['Gm', 43, 'C7', 36], ['F6', 41]];
+  const mel = [[72, 0, 69, 72, 74, 72, 69, 0], [65, 0, 69, 74, 72, 0, 69, 0], [70, 0, 74, 70, 67, 0, 70, 72], [76, 0, 74, 72, 70, 0, 67, 0],
+    [72, 0, 69, 72, 77, 76, 74, 0], [74, 0, 70, 74, 77, 0, 74, 0], [70, 72, 74, 70, 76, 0, 72, 0], [77, 0, 74, 0, 72, 0, 0, 0]];
+  const mel2 = [[0, 0, 0, 0, 77, 76, 74, 72], [74, 0, 0, 0, 72, 74, 72, 69], [70, 0, 67, 0, 70, 72, 74, 0], [72, 0, 0, 0, 70, 69, 67, 0],
+    [72, 0, 69, 72, 77, 76, 74, 0], [74, 0, 70, 74, 77, 0, 79, 0], [77, 76, 74, 72, 70, 0, 72, 0], [69, 0, 65, 0, 0, 0, 0, 0]];
+  return { CH, bars, mel, mel2, bpm: 120 };
+})();
+const BGM = {
+  on: false, want: null, held: false, step: 0, next: 0, timer: 0, holdT: 0, gain: null, buf: null, bufKey: '', src: null, off: 0, t0: 0, vol: .7,
+  enabled() { return Save.d.bgm !== false && !TURBO; },
+  ctx() { Sound.init(); const c = Sound.ctx; if (!c || !Sound.out) return null; if (!this.gain) { this.gain = c.createGain(); this.gain.gain.value = 0; this.gain.connect(Sound.out); } return c; },
+  fade(v, s) { const c = Sound.ctx, g = this.gain.gain; g.cancelScheduledValues(c.currentTime); g.setValueAtTime(g.value, c.currentTime); g.linearRampToValueAtTime(v, c.currentTime + s); },
+  /** 게임 화면에서 매번 불러도 됨 (이미 나오고 있으면 그대로) */
+  play(id) {
+    if (this.on && this.want === id) return;
+    this.stop(); if (!this.enabled() || !this.ctx()) return;
+    this.want = id; this.on = true; this.held = false; this.step = 0; this.off = 0;
+    this.loadMine().then(() => { if (this.on && this.want === id && !this.held) this.start(); });
+  },
+  start() {
+    const c = Sound.ctx; this.fade(this.vol, .25);
+    if (this.useMine()) return this.startBuf();
+    this.next = c.currentTime + .06; clearInterval(this.timer); this.timer = setInterval(() => this.tick(), 25);
+  },
+  stop() {
+    clearInterval(this.timer); clearTimeout(this.holdT); this.timer = 0; this.on = false; this.want = null; this.held = false;
+    if (this.gain && Sound.ctx) this.fade(0, .2);
+    if (this.src) { try { this.src.stop(Sound.ctx.currentTime + .25); } catch (e) { } this.src = null; }
+  },
+  /** 잠깐 끊기 (멈춘 자리 기억) */
+  hold() {
+    if (!this.on || this.held) return; this.held = true;
+    clearInterval(this.timer); this.timer = 0; if (this.gain) this.fade(0, .05);
+    if (this.src) { this.off = (Sound.ctx.currentTime - this.t0) % this.buf.duration; try { this.src.stop(Sound.ctx.currentTime + .06); } catch (e) { } this.src = null; }
+    clearTimeout(this.holdT); this.holdT = setTimeout(() => this.resume(), 8000); // 혹시 확정 신호를 놓쳐도 다시 나오게
+  },
+  /** 끊긴 자리부터 이어서 */
+  resume() {
+    clearTimeout(this.holdT); if (!this.on || !this.held) return; this.held = false;
+    if (!this.enabled() || !this.ctx()) return; this.start();
+  },
+  tick() {
+    const c = Sound.ctx, sd = 30 / BGM_SONG.bpm; // 8분음표 길이
+    if (this.next < c.currentTime - .1) this.next = c.currentTime + .05; // 화면이 멈췄다 돌아오면 밀린 음은 건너뜀
+    while (this.next < c.currentTime + .12) { this.note(this.step, this.next, sd); this.step = (this.step + 1) % 128; this.next += sd; }
+  },
+  osc(type, f, t, d, v, f2) {
+    const c = Sound.ctx, o = c.createOscillator(), g = c.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (f2) o.frequency.exponentialRampToValueAtTime(f2, t + d * .6);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(v, t + .008); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+    o.connect(g).connect(this.gain); o.start(t); o.stop(t + d + .02);
+  },
+  noise(t, d, v, type, f) {
+    const c = Sound.ctx, s = c.createBufferSource(), fl = c.createBiquadFilter(), g = c.createGain();
+    s.buffer = Sound.nbuf; fl.type = type; fl.frequency.value = f; fl.Q.value = 1.2;
+    g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+    s.connect(fl).connect(g).connect(this.gain); s.start(t, Math.random() * .2); s.stop(t + d + .02);
+  },
+  note(s, t, sd) {
+    const S = BGM_SONG, hz = m => 440 * Math.pow(2, (m - 69) / 12), pass = s >> 6, k = s & 63, bar = k >> 3, e = k & 7;
+    const B = S.bars[bar], half = e >= 4 && B.length > 2, chord = S.CH[half ? B[2] : B[0]], root = half ? B[3] : B[1];
+    const tt = t + (e & 1 ? sd * .18 : 0); // 살짝 스윙
+    if (e === 0 || e === 4) this.osc('sine', 120, t, .16, .26, 48); // 킥
+    if (e === 2 || e === 6) this.noise(t, .06, .07, 'bandpass', 1900); // 스냅
+    this.noise(tt, .03, e & 1 ? .022 : .012, 'highpass', 7000); // 셰이커
+    if (!(e & 1)) { const bm = [root, root + 7, root + 12, root + 7][e >> 1]; this.osc('triangle', hz(bm), t, sd * 1.7, .2); }
+    if (e === 1 || e === 5 || (e === 7 && bar % 2)) chord.forEach((m, i) => this.osc(i % 2 ? 'triangle' : 'sine', hz(m), tt, e === 7 ? .16 : .3, .045));
+    const mm = (pass ? S.mel2 : S.mel)[bar][e];
+    if (mm) { this.osc('sine', hz(mm), tt, .38, .19); this.osc('triangle', hz(mm) * 2, tt, .12, .03); this.osc('sine', hz(mm) * 4, tt, .06, .025); } // 마림바 느낌
+  },
+  /* 내 기기 음악 파일 (IndexedDB에만 저장, 앱·서버로 안 나감) */
+  useMine() { return !!(Save.d.bgmMine && this.buf); },
+  startBuf() {
+    const c = Sound.ctx, src = c.createBufferSource(); src.buffer = this.buf; src.loop = true; src.connect(this.gain);
+    const off = this.off % this.buf.duration; src.start(c.currentTime + .02, off); this.t0 = c.currentTime + .02 - off; this.src = src;
+  },
+  db() { return new Promise((res, rej) => { if (!window.indexedDB) return rej(new Error('no idb')); const r = indexedDB.open('gameparty', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); },
+  async idb(op, k, v) {
+    const db = await this.db();
+    return new Promise(res => { const tx = db.transaction('kv', op === 'get' ? 'readonly' : 'readwrite'), st = tx.objectStore('kv'), q = op === 'get' ? st.get(k) : op === 'del' ? st.delete(k) : st.put(v, k); q.onsuccess = () => res(q.result); q.onerror = () => res(null); });
+  },
+  async loadMine() {
+    if (!Save.d.bgmMine) return;
+    try {
+      const r = await this.idb('get', 'bgm'); if (!r || !r.data) { this.buf = null; return; }
+      if (this.bufKey === r.name + r.size && this.buf) return;
+      this.buf = await new Promise((ok, no) => Sound.ctx.decodeAudioData(r.data.slice(0), ok, no)); this.bufKey = r.name + r.size;
+    } catch (e) { this.buf = null; }
+  },
+  async saveMine(file) {
+    const data = await file.arrayBuffer(); this.ctx();
+    await new Promise((ok, no) => Sound.ctx.decodeAudioData(data.slice(0), ok, no)); // 재생되는 파일인지 먼저 확인
+    await this.idb('put', 'bgm', { name: file.name, size: file.size, data }); this.buf = null; this.bufKey = '';
+  },
+  async clearMine() { try { await this.idb('del', 'bgm'); } catch (e) { } this.buf = null; this.bufKey = ''; },
+};
+if (typeof document !== 'undefined' && document.addEventListener) document.addEventListener('visibilitychange', () => { if (!BGM.on) return; if (document.hidden) { BGM.hold(); clearTimeout(BGM.holdT); } else BGM.resume(); });
+
 const UI = {
   _modal: null,
   toast(msg, ms = 1700) {
