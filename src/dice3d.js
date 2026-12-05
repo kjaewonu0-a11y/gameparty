@@ -83,6 +83,12 @@ const Dice3D = (() => {
     if (ok !== null) return ok;
     ok = canGL(); mode = ok ? '3d' : '2d';
     wrap = el('div', 'd3-wrap'); hits = el('div', 'd3-hits');
+    // 던지기 모드(컵에 담음)에서 보관한 주사위를 누르면: 컵을 내려놓고 보관 모드로 돌아간 뒤 꺼냄
+    hits.addEventListener('click', e => {
+      if (!e.target.closest || !e.target.closest('.dhit.kept') || !interactive || !V || !V.rolled) return;
+      if (mode === '2d') { if (d2armed) d2armed = false; return; }
+      if (inCup().length || cupHeld) unscoop();
+    }, true);
     if (!ok) { wrap.appendChild(el('div', 'd2-tray')); wrap.appendChild(hits); bindInput(wrap); return false; }
     canvas = el('canvas', 'd3-canvas'); wrap.appendChild(canvas); wrap.appendChild(hits);
     try {

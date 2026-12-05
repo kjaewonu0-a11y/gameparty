@@ -6,7 +6,7 @@ import dexgen
 
 PKG = 'com.gameparty.app'
 APP_LABEL = '게임 파티!'
-VERSION_CODE, VERSION_NAME = 7, '1.1'
+VERSION_CODE, VERSION_NAME = 8, '1.1.1'
 EMO = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../dl/emoji/package/assets')
 ANDROID_NS = 'http://schemas.android.com/apk/res/android'
 A = {'theme': 0x01010000, 'label': 0x01010001, 'icon': 0x01010002, 'name': 0x01010003, 'exported': 0x01010010, 'launchMode': 0x0101001d,
