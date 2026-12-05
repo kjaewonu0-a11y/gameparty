@@ -101,18 +101,19 @@ function makeHwatu(cfg) {
         // 바닥에 같은 달 4장이 깔리면 다시 섞음
         const fm = {}; floor.forEach(c => fm[c.m] = (fm[c.m] || 0) + 1);
         if (Object.values(fm).some(v => v >= 4)) continue;
-        const sun = o.sun != null && o.sun < n ? o.sun : RNG.int(n);
+        const sun = o.sun != null && o.sun < n ? o.sun : -1;
         const S = { n, rule: R, deck, hands, floor, cap: hands.map(() => []), turn: sun, sun, phase: 'play', pend: null, go: hands.map(() => 0), goAt: hands.map(() => 0),
           shake: hands.map(() => 0), ppeok: [], ppeokN: hands.map(() => 0), over: false, winner: -1, nagari: false, carry: o.carry || 1,
           last: null, mark: null, limbo: [], lv: P.map(p => p.level ?? 1), names: P.map(p => p.name), firstTurn: true, instant: null, gj: hands.map(() => null),
-          out: hands.map(() => false), sold: hands.map(() => 0), soldCards: hands.map(() => []), sitCards: [] };
-        S._ev = [{ t: 'sfx', n: 'shuffle' }, { t: 'banner', x: `${P[sun].name} 선!` }];
-        if (n > 3) { // 광 팔기: 선은 꼭 치고, 나머지는 차례로 칠지 쉴지(광 팔기) 정함
-          S.phase = 'sell'; S.sellQ = []; for (let k = 1; k < n; k++) S.sellQ.push((sun + k) % n); S.sellPlay = 0;
-          S._ev.push({ t: 'toast', x: `${n}명이라 ${n - 3}명은 광을 팔고 쉬어요` });
-          this.sellAuto(S, S._ev); return S;
+          out: hands.map(() => false), sold: hands.map(() => 0), soldCards: hands.map(() => []), sitCards: [], human: P.map(p => p.kind !== 'ai'), wish: hands.map(() => null) };
+        if (sun < 0) { // 첫 판: 엎어 둔 패를 한 장씩 뽑아 선을 정함 (밤일낮장)
+          const h = new Date().getHours(), day = h >= 6 && h < 18, cards = RNG.shuffle(hwNewDeck()).slice(0, Math.max(6, n + 3));
+          S.phase = 'sunpick'; S.turn = 0; S.spick = { cards, by: cards.map(() => -1), q: P.map((_, i) => i), day, win: -1 };
+          S._ev = [{ t: 'sfx', n: 'shuffle' }, { t: 'toast', x: day ? '선 뽑기: 낮이라 높은 달이 선 (낮장)' : '선 뽑기: 밤이라 낮은 달이 선 (밤일)' }];
+          return S;
         }
-        this.chong(S, S._ev);
+        S._ev = [{ t: 'sfx', n: 'shuffle' }, { t: 'banner', x: `${P[sun].name} 선!` }];
+        this.begin(S, S._ev);
         return S;
       }
       throw new Error('deal failed');
@@ -125,31 +126,43 @@ function makeHwatu(cfg) {
         if (Object.values(hm).some(v => v === 4)) { S.instant = { seat: i, why: '총통', pts: S.rule.chongtong }; S.over = true; S.winner = i; ev.push({ t: 'banner', x: `${S.names[i]} 총통!`, c: 'good' }); return; }
       }
     },
-    /** 광 팔기 순서에서 저절로 정해지는 사람 처리 (자리가 다 찼거나, 남은 사람이 모두 빠져야 할 때) */
-    sellAuto(S, ev) {
-      while (S.phase === 'sell' && S.sellQ.length) {
-        const need = S.n - 3 - S.out.filter(Boolean).length;
-        if (need <= 0) { const s = S.sellQ.shift(); S.sellPlay++; ev.push({ t: 'say', s, x: '칠게요!' }); }
-        else if (S.sellPlay >= 2) this.sitOut(S, S.sellQ.shift(), ev);
-        else return;
-      }
-      if (S.phase === 'sell') this.sellDone(S, ev);
+    /** 선이 정해진 뒤: 4~5명이면 광 팔기, 아니면 바로 시작 */
+    begin(S, ev) {
+      S.turn = S.sun;
+      if (S.n > 3) { S.phase = 'sell'; S.wish = S.out.map(() => null); ev.push({ t: 'toast', x: `${S.n}명이라 ${S.n - 3}명은 광을 팔고 쉬어요 · 각자 골라요` }); return; }
+      S.phase = 'play'; this.chong(S, ev);
     },
-    sitOut(S, s, ev) {
+    sellSeats(S) { const r = []; for (let k = 1; k < S.n; k++) r.push((S.sun + k) % S.n); return r; },
+    /** 모두(선 빼고) 동시에 고른 뒤 정리: 원하는 사람이 많으면 사람 → 선 다음 순서로, 모자라면 AI → 뒤 순서부터 쉼 */
+    sellResolve(S, ev) {
+      const need = S.n - 3, order = this.sellSeats(S);
+      const want = order.filter(s => S.wish[s]), rest = order.filter(s => !S.wish[s]);
+      let sit;
+      if (want.length >= need) sit = want.slice().sort((a, b) => (S.human[b] - S.human[a]) || order.indexOf(a) - order.indexOf(b)).slice(0, need);
+      else sit = want.concat(rest.slice().sort((a, b) => (S.human[a] - S.human[b]) || order.indexOf(b) - order.indexOf(a)).slice(0, need - want.length));
+      for (const s of order) {
+        if (sit.includes(s)) this.sitOut(S, s, ev, !S.wish[s]);
+        else ev.push({ t: 'say', s, x: S.wish[s] ? '자리가 남아서 칠게요' : '칠게요!' });
+      }
+      this.sellDone(S, ev);
+    },
+    sitOut(S, s, ev, forced) {
       const g = S.hands[s].filter(c => c.k === 'g');
-      S.out[s] = true; S.sold[s] = g.length; S.soldCards[s] = g; S.sitCards.push(...S.hands[s]); S.hands[s] = [];
-      ev.push({ t: 'say', s, x: g.length ? `광 ${g.length}장 팔게요` : '쉴게요' }, { t: 'sfx', n: g.length ? 'coin' : 'click' });
+      S.out[s] = true; S.sold[s] = g.length; S.soldCards[s] = g.map(c => Object.assign({}, c, { id: 'sold-' + c.id })); S.sitCards.push(...S.hands[s]); S.hands[s] = []; // 판 광은 그림만 (더미로 섞인 진짜 패와 id가 겹치지 않게)
+      ev.push({ t: 'say', s, x: (forced ? '자리가 없어서 ' : '') + (g.length ? `광 ${g.length}장 팔게요` : '쉴게요') }, { t: 'sfx', n: g.length ? 'coin' : 'click' });
     },
     sellDone(S, ev) {
       S.deck = RNG.shuffle(S.deck.concat(S.sitCards)); S.sitCards = [];
-      S.phase = 'play'; S.turn = S.sun; S.sellQ = [];
+      S.phase = 'play'; S.turn = S.sun;
       const who = []; for (let i = 0; i < S.n; i++) if (!S.out[i]) who.push(S.names[i]);
       ev.push({ t: 'banner', x: `${who.join(' · ')} 시작!` }, { t: 'sfx', n: 'flip' });
       this.chong(S, ev);
     },
     next(S) {
       if (S.over) return null;
-      if (S.phase === 'sell') return { seat: S.sellQ[0], type: 'sell' };
+      if (S.phase === 'sunpick') return { seat: S.spick.q[0], type: 'sunpick' };
+      if (S.phase === 'sunshow') return { type: 'sunshow', race: { seats: [] }, auto: 1900 };
+      if (S.phase === 'sell') return { type: 'sell', race: { seats: this.sellSeats(S).filter(s => S.wish[s] == null) } };
       if (S.phase === 'pick') return { seat: S.turn, type: 'pick', opts: { ids: S.pend.opts.map(c => c.id) } };
       if (S.phase === 'go') return { seat: S.turn, type: 'go' };
       if (S.phase === 'gj') return { seat: S.turn, type: 'gj' };
@@ -182,11 +195,25 @@ function makeHwatu(cfg) {
     _act(S, seat, a) {
       if (S.over || !a) return false;
       const ev = [];
+      if (S.phase === 'sunpick') {
+        const P = S.spick, k = a.k | 0;
+        if (a.t !== 'sunpick' || seat !== P.q[0] || k < 0 || k >= P.cards.length || P.by[k] >= 0) return false;
+        P.by[k] = seat; P.q.shift(); const c = P.cards[k];
+        ev.push({ t: 'say', s: seat, x: `${c.m}월` }, { t: 'sfx', n: 'flip' });
+        if (!P.q.length) { // 낮엔 높은 달, 밤엔 낮은 달 · 같은 달이면 광 > 열끗 > 띠 > 피 · 그래도 같으면 먼저 뽑은 사람
+          const key = s => { const c2 = P.cards[P.by.indexOf(s)]; return (P.day ? c2.m : 13 - c2.m) * 10 + (3 - 'gytp'.indexOf(c2.k)); };
+          let w = 0; for (let i = 1; i < S.n; i++) if (key(i) > key(w)) w = i;
+          P.win = w; S.sun = w; S.phase = 'sunshow';
+          ev.push({ t: 'banner', x: `${S.names[w]} 선!`, c: 'good' }, { t: 'sfx', n: 'good' });
+        }
+        return ev;
+      }
+      if (S.phase === 'sunshow') { if (a.t !== 'auto') return false; S.spick = null; ev.push({ t: 'sfx', n: 'shuffle' }); this.begin(S, ev); return ev; }
       if (S.phase === 'sell') {
-        if (a.t !== 'sell' || seat !== S.sellQ[0]) return false;
-        S.sellQ.shift();
-        if (a.out) this.sitOut(S, seat, ev); else { S.sellPlay++; ev.push({ t: 'say', s: seat, x: '칠게요!' }, { t: 'sfx', n: 'chip' }); }
-        this.sellAuto(S, ev); return ev;
+        if (a.t !== 'sell' || S.out[seat] || seat === S.sun || S.wish[seat] != null) return false;
+        S.wish[seat] = !!a.out; ev.push({ t: 'float', s: seat, x: '정했어요', c: 'good' }, { t: 'sfx', n: 'chip' });
+        if (this.sellSeats(S).every(s => S.wish[s] != null)) this.sellResolve(S, ev);
+        return ev;
       }
       if (seat !== S.turn) return false;
       const R = S.rule;
@@ -374,15 +401,17 @@ function makeHwatu(cfg) {
     ai(S, seat, pr, lv) {
       if (pr.type === 'gj') return { t: 'gj', pi: hwGjBest(S, seat) };
       if (pr.type === 'sell') return { t: 'sell', out: hwSellAi(S, seat, lv) };
+      if (pr.type === 'sunpick') { const f = []; S.spick.by.forEach((b, k) => { if (b < 0) f.push(k); }); return { t: 'sunpick', k: f[RNG.int(f.length)] }; }
       return hwAi(this, S, seat, pr, lv);
     },
     view(S, seat) {
-      const sell = S.phase === 'sell';
-      return { n: S.n, hand: S.hands[seat].slice(), handN: S.hands.map(h => h.length), floor: sell ? [] : S.floor.slice(), floorN: S.floor.length, sell, sellQ: sell ? S.sellQ.slice() : [],
-        deckN: S.deck.length, cap: S.cap, turn: sell ? S.sun : S.turn, phase: S.phase,
+      const sell = S.phase === 'sell', pre = S.phase === 'sunpick' || S.phase === 'sunshow', P = S.spick;
+      return { n: S.n, hand: pre ? [] : S.hands[seat].slice(), handN: S.hands.map(h => pre ? 0 : h.length), floor: sell || pre ? [] : S.floor.slice(), floorN: pre ? 0 : S.floor.length, sell, wish: S.wish.map(w => w != null),
+        spick: pre ? { day: P.day, win: P.win, cards: P.cards.map((c, k) => P.by[k] >= 0 ? { c, by: P.by[k] } : { by: -1 }) } : null,
+        deckN: S.deck.length, cap: S.cap, turn: pre ? (P.q.length ? P.q[0] : P.win) : sell ? S.sun : S.turn, phase: S.phase,
         pick: S.phase === 'pick' && S.turn === seat ? S.pend.opts : null, go: S.go, shake: S.shake, ppeok: S.ppeok, ppeokN: S.ppeokN, over: S.over, winner: S.winner,
         mark: S.mark, limbo: S.limbo, target: S.rule.target, sc: S.cap.map((c, i) => hwScoreS(S, i)), gj: S.gj.slice(), gjOpt: S.phase === 'gj' && S.turn === seat ? [hwScoreWith(S.cap[seat], false).total, hwScoreWith(S.cap[seat], true).total] : null,
-        carry: S.carry, sun: S.sun, out: S.out.slice(), sold: S.sold.slice(), soldCards: S.soldCards, sellPlay: S.sellPlay || 0 };
+        carry: S.carry, sun: S.sun, out: S.out.slice(), sold: S.sold.slice(), soldCards: S.soldCards };
     },
   };
   return H;
@@ -517,6 +546,7 @@ function hwPlayout(H, S, me, first) {
 function hwGjBest(S, i) { const a = hwScoreWith(S.cap[i], false).total, b = hwScoreWith(S.cap[i], true).total; return b > a || (b === a && hwPiCount(S.cap[i], false) >= 7); }
 function hwDxm(H, S, me, pr) {
   if (!pr || pr.seat !== me) return null;
+  if (pr.type === 'sunpick' || pr.type === 'sunshow') return {};
   if (pr.type === 'sell') return { rec: { t: 'sell', out: hwSellAi(S, me, 2) }, hands: S.hands.map((h, i) => i === me ? null : h.slice()) };
   if (pr.type === 'gj') return { rec: { t: 'gj', pi: hwGjBest(S, me) }, hands: S.hands.map((h, i) => i === me ? null : h.slice()) };
   if (pr.type === 'pick') { // 고르기: 남은 판을 직접 이어 보기 어려워 즉시 가치 + 다음 뒤집기 결과로 판단
@@ -559,18 +589,20 @@ function hwTable(V, ui, st) {
   const fl = V.floor.concat(V.limbo || []), byM = {}; fl.forEach(c => (byM[c.m] = byM[c.m] || []).push(c));
   const months = Object.keys(byM).map(Number).sort((a, b) => a - b);
   const handMs = new Set(V.hand.filter(c => !c.dummy).map(c => c.m));
-  const floorHTML = V.sell ? `<div class="hf-g hide">${Array.from({ length: V.floorN }, () => HW(null, 'f')).join('')}</div>`
+  const sp = V.spick, canPick = live && V.prompt && V.prompt.type === 'sunpick';
+  const floorHTML = sp ? `<div class="hw-spick">${sp.cards.map((x, k) => x.by >= 0 ? `<div class="sp-c${sp.win === x.by ? ' win' : ''}">${HW(x.c, 'f')}<small>${esc(V.P[x.by].name)}</small></div>` : `<div class="sp-c">${HW(null, 'f', { act: canPick ? { t: 'sunpick', k } : null, cls: canPick ? 'pickable' : '' })}<small>&nbsp;</small></div>`).join('')}</div>`
+    : V.sell ? `<div class="hf-g hide">${Array.from({ length: V.floorN }, () => HW(null, 'f')).join('')}</div>`
     : months.map(m => `<div class="hf-g${myTurn && handMs.has(m) ? ' can' : ''}${sel && sel.m === m ? ' tgt' : ''}${V.ppeok.some(p => p.m === m) ? ' ppeok' : ''}" data-m="${m}">${byM[m].map(c => HW(c, 'f', { act: pickS.has(c.id) ? { t: 'pick', id: c.id } : null, cls: (pickS.has(c.id) ? 'pickable' : '') + (rec && rec.pick === c.id ? ' dxrec' : '') + (put.has(c.id) ? ' new' : '') + (limbo.has(c.id) ? ' limbo' : '') })).join('')}</div>`).join('');
   const scoreBox = (i, big) => {
     const sc = V.sc[i], b = [V.go[i] ? `<i class="badge gold">${V.go[i]}고</i>` : '', V.shake[i] ? `<i class="badge red">×${Math.pow(2, V.shake[i])}</i>` : '', V.ppeokN && V.ppeokN[i] ? `<i class="badge pink">뻑${V.ppeokN[i]}</i>` : ''].join('');
     return `<div class="hw-sc${big ? ' big' : ''}${sc.total >= V.target ? ' hot' : ''}"><b>${sc.total}</b><small>점</small>${b}</div>`;
   };
-  const turnOf = st ? st.actor : V.sell ? V.sellQ[0] : V.turn;
+  const turnOf = st ? st.actor : V.sell ? -1 : V.turn;
   const soldTxt = i => V.sold[i] ? `광 ${V.sold[i]}장 팔기` : '쉬는 중';
   const oppSeat = i => {
     if (V.out[i]) return `<div class="hw-opp out" data-seat="${i}"><div class="hw-who"><span class="av">${img(V.P[i].av)}</span><span class="nm">${esc(V.P[i].name)}</span></div><div class="hw-sold"><small>${soldTxt(i)}</small>${V.soldCards[i].map(c => HW(c, 'c')).join('')}</div></div>`;
     const xray = live && V.dxm && V.dxm.hands && V.dxm.hands[i] ? `<div class="hw-xray">${hwSortHand(V.dxm.hands[i]).map(c => HW(c, 'c', { cls: 'xray' })).join('')}</div>` : '';
-    return `<div class="hw-opp${turnOf === i && !V.over ? ' turn' : ''}${V.sun === i ? ' sun' : ''}" data-seat="${i}"><div class="hw-who"><span class="av">${img(V.P[i].av)}</span><span class="nm">${esc(V.P[i].name)}</span><span class="hn">${HW(null, 'c')}×${V.handN[i]}</span></div>${scoreBox(i)}<div class="hw-oc">${xray}${hwCapHTML(V.cap[i], 'c', V.sc[i], mk.seat === i ? mk.got : null)}</div></div>`;
+    return `<div class="hw-opp${turnOf === i && !V.over ? ' turn' : ''}${V.sun === i ? ' sun' : ''}" data-seat="${i}"><div class="hw-who"><span class="av">${img(V.P[i].av)}</span><span class="nm">${esc(V.P[i].name)}</span><span class="hn">${HW(null, 'c')}×${V.handN[i]}</span>${V.sell && i !== V.sun ? `<small class="hw-wish${V.wish[i] ? ' on' : ''}">${V.wish[i] ? '정함' : '고민 중'}</small>` : ''}</div>${scoreBox(i)}<div class="hw-oc">${xray}${hwCapHTML(V.cap[i], 'c', V.sc[i], mk.seat === i ? mk.got : null)}</div></div>`;
   };
   const opps = others(V, n).map(oppSeat).join('');
   const hand = V.out[me] ? `<div class="hw-sitme">${V.soldCards[me].map(c => HW(c, 'f')).join('')}<span>${V.sold[me] ? `광 ${V.sold[me]}장을 팔았어요 · 구경 중` : '이번 판은 쉬어요 · 구경 중'}</span></div>`
@@ -582,7 +614,8 @@ function hwTable(V, ui, st) {
   let msg;
   if (st) msg = st.msg;
   else if (V.over) msg = V.winner >= 0 ? `${nm(V.winner)} 승리!` : '나가리';
-  else if (V.sell) msg = V.prompt ? '칠까요, 광을 팔고 쉴까요?' : `${nm(V.sellQ[0])}: 칠지 광 팔지 정하는 중…`;
+  else if (sp) msg = sp.win >= 0 ? `<b>${nm(sp.win)}</b> 선! (${sp.day ? '낮장: 높은 달' : '밤일: 낮은 달'})` : canPick ? `엎어 둔 패를 한 장 골라요 · ${sp.day ? '낮이라 <b>높은 달</b>' : '밤이라 <b>낮은 달</b>'}이 선` : `<b>${nm(V.turn)}</b> 뽑는 중…`;
+  else if (V.sell) msg = V.prompt ? '칠까요, 광을 팔고 쉴까요?' : `다른 사람이 정하는 중… (${V.wish.filter(Boolean).length}/${V.n - 1})`;
   else if (V.prompt) msg = V.prompt.type === 'pick' ? '가져갈 패를 고르세요' : V.prompt.type === 'go' ? `${myS.total}점! 고? 스톱?` : V.prompt.type === 'gj' ? '국진을 어떻게 쓸까요?' : '패를 <b>끌어서</b> 바닥에 놓거나 두 번 누르세요';
   else {
     const last = mk.seat != null && mk.seat !== V.turn ? `${nm(mk.seat)} ${mk.got && mk.got.length ? `<b>${mk.got.length}장</b> 먹음` : '못 먹음'} · ` : '';
@@ -670,9 +703,10 @@ function hwRender(H, V, ui) {
   const sel = V.prompt && V.prompt.type === 'play' && L.sel && V.hand.find(c => c.id === L.sel);
   let bar = '';
   const dx = hwDxmBox(V);
-  if (V.prompt && V.prompt.type === 'sell') {
+  if (V.prompt && V.prompt.type === 'sunpick') bar = `<div class="hint-line">바닥에 엎어 둔 패를 <b>한 장</b> 눌러 뽑아요<br><small>${V.spick.day ? '낮이라 높은 달(12월)' : '밤이라 낮은 달(1월)'}이 선 · 같은 달이면 광 > 열끗 > 띠 > 피</small></div>`;
+  else if (V.prompt && V.prompt.type === 'sell') {
     const g = V.hand.filter(c => c.k === 'g').length, r = rec && rec.t === 'sell';
-    bar = dx + `<div class="hint-line">${V.n}명이라 <b>${V.n - 3}명</b>은 쉬어요 · 이제 <b>${2 - V.sellPlay}자리</b> 남음</div>` + btn('칠게요', { t: 'sell', out: false }, 'yellow' + (r && !rec.out ? ' hint' : ''), { big: true, sub: '이번 판 참가' }) + btn(g ? '광 팔기' : '쉬기', { t: 'sell', out: true }, 'orange' + (r && rec.out ? ' hint' : ''), { big: true, sub: g ? `광 ${g}장 × 2명 = +${g * 2}점` : '광이 없어 그냥 쉬어요' });
+    bar = dx + `<div class="hint-line">${V.n}명이라 <b>${V.n - 3}명</b>은 쉬어요<br><small>쉬고 싶은 사람이 많으면 사람 먼저, 모자라면 AI부터 쉬어요</small></div>` + btn('칠게요', { t: 'sell', out: false }, 'yellow' + (r && !rec.out ? ' hint' : ''), { big: true, sub: '이번 판 참가' }) + btn(g ? '광 팔기' : '쉬기', { t: 'sell', out: true }, 'orange' + (r && rec.out ? ' hint' : ''), { big: true, sub: g ? `광 ${g}장 × 2명 = +${g * 2}점` : '광이 없어 그냥 쉬어요' });
   } else if (V.prompt && V.prompt.type === 'gj') {
     const gjc = V.cap[me].find(c => c.gj), o = V.gjOpt || [0, 0], r = rec && rec.t === 'gj';
     bar = dx + `<div class="hint-line">${gjc ? HW(gjc, 'f') : ''}<br><b>국진</b>(9월 술잔)을 어떻게 쓸까요?</div>` + btn('열끗으로', { t: 'gj', pi: false }, 'orange' + (r && !rec.pi ? ' hint' : ''), { big: true, sub: `지금 ${o[0]}점` }) + btn('쌍피로', { t: 'gj', pi: true }, 'green' + (r && rec.pi ? ' hint' : ''), { big: true, sub: `지금 ${o[1]}점` });

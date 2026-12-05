@@ -38,6 +38,7 @@ function play(id, lvs, { dxm = -1, check = true } = {}) {
   const St = G.setup(P, {}); let steps = 0;
   while (true) {
     const pr = G.next(St); if (!pr) break;
+    if (pr.race) { if (!pr.race.seats.length) { if (G.act(St, -1, { t: 'auto' }) === false) throw new Error('auto'); continue; } pr.seat = pr.race.seats[RNG.int(pr.race.seats.length)]; }
     let a = null;
     if (pr.seat === dxm) { const d = G.dxm(St, pr.seat, pr); if (d && d.rec) a = d.rec.pick ? { t: 'pick', id: d.rec.pick } : d.rec; }
     if (!a) a = G.ai(St, pr.seat, pr, lvs[pr.seat]);
@@ -85,10 +86,29 @@ for (const n of [2, 4, 5]) {
   console.log(`gostop ${n}명: 나가리 ${(nag / N * 100).toFixed(1)}% · 광 판 판 ${(sold / N * 100).toFixed(0)}%`);
   ok(GAMES.gostop.setup(lv.map((l, k) => ({ name: 'p' + k, kind: 'ai', level: l })), {}).rule.target === (n === 2 ? 7 : 3), `gostop ${n}p target`);
 }
+/* 3-2b. 선 뽑기 · 동시 광 팔기에서 사람 뜻 우선 */
+{ const G = GAMES.gostop; let good = 0, T = 200;
+  for (let t = 0; t < T; t++) {
+    const St = G.setup([0, 1, 2].map(k => ({ name: 'p' + k, kind: 'ai', level: 1 })), {});
+    if (St.phase !== 'sunpick') continue;
+    while (St.phase === 'sunpick') { const pr = G.next(St); G.act(St, pr.seat, G.ai(St, pr.seat, pr, 1)); }
+    const P = St.spick, ms = [0, 1, 2].map(s => P.cards[P.by.indexOf(s)].m), best = P.day ? Math.max(...ms) : Math.min(...ms);
+    if (St.phase === 'sunshow' && ms[St.sun] === best && G.next(St).auto) { G.act(St, -1, { t: 'auto' }); if (St.phase === 'play' || St.over) good++; }
+  }
+  ok(good === T, '선 뽑기: ' + (good) + '/' + T + ' (밤일낮장)');
+  let honored = 0, N2 = 300;
+  for (let t = 0; t < N2; t++) {
+    const P5 = [0, 1, 2, 3, 4].map(k => ({ name: 'p' + k, kind: k ? 'ai' : 'local', level: 1 })), St = G.setup(P5, { sun: 1 + RNG.int(4) });
+    const want = RNG.chance(.5);
+    while (St.phase === 'sell') { const pr = G.next(St), s = pr.race.seats.includes(0) && RNG.chance(.5) ? 0 : pr.race.seats[RNG.int(pr.race.seats.length)]; G.act(St, s, s === 0 ? { t: 'sell', out: want } : G.ai(St, s, pr, 1)); }
+    if (St.out[0] === want && St.out.filter(Boolean).length === 2 && !St.out[St.sun]) honored++;
+  }
+  ok(honored === N2, '5인 광 팔기: 사람이 고른 대로 ' + honored + '/' + N2);
+}
 /* 3-3. 폭탄 → 폭탄 카드 2장, 원할 때 쓰기 · 연출 이벤트 */
 { const G = GAMES.gostop; let done = 0, dummyUsed = 0, hws = 0;
   for (let t = 0; t < 400 && done < 20; t++) {
-    const St = G.setup([0, 1, 2].map(k => ({ name: 'p' + k, kind: 'ai', level: 2 })), {}); if (St.over) continue;
+    const St = G.setup([0, 1, 2].map(k => ({ name: 'p' + k, kind: 'ai', level: 2 })), { sun: 0 }); if (St.over) continue;
     // 0번에게 폭탄 패를 만들어 줌: 바닥 첫 패와 같은 달 3장을 손에
     const f = St.floor[0], all = [...St.deck, ...St.hands[1], ...St.hands[2], ...St.hands[0]];
     const same = all.filter(c => c.m === f.m && c.id !== f.id); if (same.length !== 3) continue;
@@ -110,13 +130,13 @@ for (const n of [2, 4, 5]) {
 /* 4. AI가 남의 손패·더미를 안 보는지: 그것만 바꿔도 결정이 같아야 함 */
 { const G = GAMES.matgo; let same = 0, T = 300; const f0 = RNG.float; RNG.float = () => .5;
   for (let t = 0; t < T; t++) {
-    const St = G.setup([{ name: 'a', kind: 'ai' }, { name: 'b', kind: 'ai' }], {}); if (St.over) { same++; continue; }
+    const St = G.setup([{ name: 'a', kind: 'ai' }, { name: 'b', kind: 'ai' }], { sun: t % 2 }); if (St.over) { same++; continue; }
     const pr = G.next(St), a1 = JSON.stringify(G.ai(St, pr.seat, pr, 2));
     const o = 1 - pr.seat, pool = RNG.shuffle([...St.deck, ...St.hands[o]]); St.hands[o] = pool.slice(0, St.hands[o].length); St.deck = pool.slice(St.hands[o].length);
     if (JSON.stringify(G.ai(St, pr.seat, pr, 2)) === a1) same++;
   }
   RNG.float = f0; ok(same === T, 'AI ignores hidden info ' + same + '/' + T);
-  const St = GAMES.gostop.setup([{ name: 'a', kind: 'local' }, { name: 'b', kind: 'ai' }, { name: 'c', kind: 'ai' }], {});
+  const St = GAMES.gostop.setup([{ name: 'a', kind: 'local' }, { name: 'b', kind: 'ai' }, { name: 'c', kind: 'ai' }], { sun: 0 });
   const v = GAMES.gostop.view(St, 0); ok(!('hands' in v) && !('deck' in v) && v.hand.length === St.hands[0].length, 'view hides others'); }
 
 /* 5. 무작위: 첫 패 분포 (위치별 카이제곱) */

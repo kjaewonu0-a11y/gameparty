@@ -34,7 +34,7 @@ const Dice3D = (() => {
   const dice = [];
   let ROT = null, CUBEQ = [];
   let anim = null, tweens = [], raf = 0;
-  let ui = null, V = null, hooks = {}, lastRoll = null, turnKey = null, interactive = false, recMask = null;
+  let ui = null, V = null, hooks = {}, lastRoll = null, turnKey = null, interactive = false, tapOK = false, recMask = null; // tapOK: 주사위를 눌러 보관/꺼내기 (5개 다 보관해도 꺼낼 수 있게)
   let myThrow = null, perm = null, gatherTimer = 0, pendingPlan = null, frozen = false, aiT = 0, aiTimer = 0;
   // 컵 (실시간 물리)
   let cw = null, cupB = null, cupG = null, cupMats = [], cupAlpha = 0, cupShow = false, cupHeld = false, scripted = 0;
@@ -85,7 +85,7 @@ const Dice3D = (() => {
     wrap = el('div', 'd3-wrap'); hits = el('div', 'd3-hits');
     // 던지기 모드(컵에 담음)에서 보관한 주사위를 누르면: 컵을 내려놓고 보관 모드로 돌아간 뒤 꺼냄
     hits.addEventListener('click', e => {
-      if (!e.target.closest || !e.target.closest('.dhit.kept') || !interactive || !V || !V.rolled) return;
+      if (!e.target.closest || !e.target.closest('.dhit.kept') || !tapOK || !V || !V.rolled) return;
       if (mode === '2d') { if (d2armed) d2armed = false; return; }
       if (inCup().length || cupHeld) unscoop();
     }, true);
@@ -99,25 +99,37 @@ const Dice3D = (() => {
     scene.add(new T.HemisphereLight(0xffffff, 0x5a6b80, 1.9));
     const dl = new T.DirectionalLight(0xffffff, 2.1); dl.position.set(-3, 10, 6); scene.add(dl);
     buildRot();
-    // 굴림판 (펠트 바닥 + 나무 테두리) · 보관 칸
-    const felt = texCanvas(256, 256, (g, w, h) => { g.fillStyle = '#17866b'; g.fillRect(0, 0, w, h); for (let i = 0; i < 2600; i++) { g.fillStyle = `rgba(${Math.random() < .5 ? '255,255,255' : '0,40,30'},${Math.random() * .07})`; g.fillRect(Math.random() * w, Math.random() * h, 2, 2); } });
+    // 나무 탁자 · 굴림판 (빨간 펠트 + 검은 테두리) · 보관 칸 — 카지노 다이스 트레이 느낌
+    const table = texCanvas(512, 512, (g, w, h) => {
+      g.fillStyle = '#e2b27a'; g.fillRect(0, 0, w, h);
+      for (let i = 0; i < 70; i++) { const y = Math.random() * h, a = Math.random() * .1; g.strokeStyle = `rgba(${Math.random() < .6 ? '170,110,55' : '250,215,160'},${a})`; g.lineWidth = 1 + Math.random() * 5; g.beginPath(); g.moveTo(0, y); for (let x = 0; x <= w; x += 32) g.lineTo(x, y + Math.sin(x / 60 + i) * 3 + (Math.random() - .5) * 2); g.stroke(); }
+      for (let i = 0; i < 4000; i++) { g.fillStyle = `rgba(120,70,30,${Math.random() * .05})`; g.fillRect(Math.random() * w, Math.random() * h, 3, 1); }
+    });
+    table.wrapS = table.wrapT = 1000; table.repeat.set(3, 3);
+    const tb = new T.Mesh(new T.PlaneGeometry(60, 60), new T.MeshBasicMaterial({ map: table, color: 0xf2e6da })); // 조명 계산 없는 배경판 — 저사양 폰도 가볍게
+    tb.rotation.x = -Math.PI / 2; tb.position.y = -.04; scene.add(tb);
+    const felt = texCanvas(256, 256, (g, w, h) => { g.fillStyle = '#9b1b24'; g.fillRect(0, 0, w, h); for (let i = 0; i < 3200; i++) { g.fillStyle = `rgba(${Math.random() < .5 ? '255,190,190' : '40,0,5'},${Math.random() * .08})`; g.fillRect(Math.random() * w, Math.random() * h, 2, 2); } });
     felt.wrapS = felt.wrapT = 1000; felt.repeat.set(3, 2);
     const floor = new T.Mesh(new T.PlaneGeometry(HX * 2 + .2, HZ * 2 + .2), new T.MeshStandardMaterial({ map: felt, roughness: 1 }));
     floor.rotation.x = -Math.PI / 2; scene.add(floor);
-    const wood = new T.MeshStandardMaterial({ color: 0xe8954a, roughness: .55 });
+    const wood = new T.MeshStandardMaterial({ color: 0x24262a, roughness: .45, metalness: .15 }); // 검은 테두리 (변수 이름은 예전 그대로)
     const rim = (w, d, x, z, h = .55) => { const m = new T.Mesh(new T.BoxGeometry(w, h, d), wood); m.position.set(x, h / 2 - .02, z); scene.add(m); };
     const R = .32;
     rim(HX * 2 + R * 2 + .2, R, 0, HZ + .1 + R / 2); rim(HX * 2 + R * 2 + .2, R, 0, -HZ - .1 - R / 2);
     rim(R, HZ * 2 + .2, HX + .1 + R / 2, 0); rim(R, HZ * 2 + .2, -HX - .1 - R / 2, 0);
-    const shelfTex = texCanvas(860, 150, (g, w, h) => {
-      g.fillStyle = '#f6d9a6'; g.fillRect(0, 0, w, h);
-      for (let i = 0; i < 9; i++) { g.fillStyle = 'rgba(190,120,60,.08)'; g.fillRect(0, i * 17 + 3, w, 3); }
-      SLOT_X.forEach(x => { const cx = (x + 4.3) / 8.6 * w; g.fillStyle = 'rgba(160,96,40,.16)'; g.beginPath(); g.ellipse(cx, h / 2, 56, 56, 0, 0, Math.PI * 2); g.fill(); g.strokeStyle = 'rgba(160,96,40,.35)'; g.lineWidth = 4; g.setLineDash([10, 8]); g.stroke(); });
+    const shelfTex = texCanvas(860, 150, (g, w, h) => { // 검은 판에 파인 보관 칸 5개
+      g.fillStyle = '#1e2023'; g.fillRect(0, 0, w, h);
+      SLOT_X.forEach(x => {
+        const cx = (x + 4.3) / 8.6 * w, s = 116, r = 18, x0 = cx - s / 2, y0 = h / 2 - s / 2;
+        g.beginPath(); g.roundRect ? g.roundRect(x0, y0, s, s, r) : g.rect(x0, y0, s, s);
+        const gr = g.createLinearGradient(0, y0, 0, y0 + s); gr.addColorStop(0, '#0b0c0d'); gr.addColorStop(1, '#17191b'); g.fillStyle = gr; g.fill();
+        g.strokeStyle = 'rgba(255,255,255,.07)'; g.lineWidth = 3; g.stroke();
+      });
     });
     const shelf = new T.Mesh(new T.PlaneGeometry(8.6, 1.5), new T.MeshStandardMaterial({ map: shelfTex, roughness: .9 }));
     shelf.rotation.x = -Math.PI / 2; shelf.position.set(0, .01, SHELF_Z); scene.add(shelf); shelfObjs.push(shelf);
     const n0 = scene.children.length; rim(8.6 + R * 2, R, 0, SHELF_Z - .75 - R / 2, .4); rim(R, 1.5, 4.3 + R / 2, SHELF_Z, .4); rim(R, 1.5, -4.3 - R / 2, SHELF_Z, .4); shelfObjs.push(...scene.children.slice(n0));
-    shadowTex = texCanvas(64, 64, (g) => { const r = g.createRadialGradient(32, 32, 2, 32, 32, 31); r.addColorStop(0, 'rgba(0,20,10,.75)'); r.addColorStop(.5, 'rgba(0,20,10,.5)'); r.addColorStop(1, 'rgba(0,20,10,0)'); g.fillStyle = r; g.fillRect(0, 0, 64, 64); });
+    shadowTex = texCanvas(64, 64, (g) => { const r = g.createRadialGradient(32, 32, 2, 32, 32, 31); r.addColorStop(0, 'rgba(10,0,0,.75)'); r.addColorStop(.5, 'rgba(10,0,0,.5)'); r.addColorStop(1, 'rgba(10,0,0,0)'); g.fillStyle = r; g.fillRect(0, 0, 64, 64); });
     // 주사위 5개 (그림 + 물리 몸체)
     const geo = new T.RoundedBoxGeometry(1, 1, 1, 3, .13);
     const mats = DIE_BASE.map(v => new T.MeshStandardMaterial({ map: faceTex(v), roughness: .42, metalness: 0 }));
@@ -129,15 +141,20 @@ const Dice3D = (() => {
       rb.kind = 'dd';
       dice.push({ i, g, m, sh, rb, st: 'hidden', keep: false, tp: new T.Vector3(), tq: new T.Quaternion(), v: 1 });
     }
-    // 컵 (반투명 캔디 아크릴 — 안의 주사위가 보임)
+    // 컵: 검은 가죽 겉 + 빨간 펠트 안 + 바느질 줄 (위에서 보면 안의 주사위가 보임)
     cupG = new T.Group();
-    const mk = (geom, opt, ro, y = 0, rotX = 0) => { const mat = new T.MeshStandardMaterial(Object.assign({ roughness: .28, metalness: 0 }, opt)); mat.baseOpacity = opt.opacity ?? 1; mat.transparent = true; cupMats.push(mat); const m = new T.Mesh(geom, mat); m.position.y = y; m.rotation.x = rotX; m.renderOrder = ro; cupG.add(m); return m; };
-    mk(new T.CylinderGeometry(CR, CR, CH, 40, 1, true), { color: 0xff8fab, opacity: .2, side: T.BackSide, depthWrite: false }, 2, CH / 2);
-    mk(new T.CylinderGeometry(CR + CT, CR + CT * .7, CH, 40, 1, true), { color: 0xef476f, opacity: .34, side: T.FrontSide, depthWrite: false }, 3, CH / 2);
-    mk(new T.CircleGeometry(CR + .02, 40), { color: 0xa3294d, opacity: 1 }, 1, .005, -Math.PI / 2);
-    mk(new T.CircleGeometry(CR + CT * .7, 40), { color: 0xb8325a, opacity: .9 }, 1, -.01, Math.PI / 2);
-    mk(new T.TorusGeometry(CR + CT / 2, CT / 2 + .02, 10, 48), { color: 0xffd166, opacity: 1, roughness: .4 }, 4, CH, Math.PI / 2);
-    mk(new T.TorusGeometry(CR + CT * .85, .07, 8, 48), { color: 0xffd166, opacity: 1, roughness: .4 }, 4, .35, Math.PI / 2);
+    const mk = (geom, opt, ro, y = 0, rotX = 0) => { const mat = new T.MeshStandardMaterial(Object.assign({ roughness: .6, metalness: 0 }, opt)); mat.baseOpacity = opt.opacity ?? 1; mat.transparent = true; cupMats.push(mat); const m = new T.Mesh(geom, mat); m.position.y = y; m.rotation.x = rotX; m.renderOrder = ro; cupG.add(m); return m; };
+    const leather = texCanvas(256, 128, (g, w, h) => { g.fillStyle = '#2a211c'; g.fillRect(0, 0, w, h); for (let i = 0; i < 2600; i++) { g.fillStyle = `rgba(${Math.random() < .5 ? '255,235,210' : '0,0,0'},${Math.random() * .06})`; g.fillRect(Math.random() * w, Math.random() * h, 2, 2); } });
+    const cfelt = texCanvas(128, 128, (g, w, h) => { g.fillStyle = '#8e1820'; g.fillRect(0, 0, w, h); for (let i = 0; i < 1200; i++) { g.fillStyle = `rgba(${Math.random() < .5 ? '255,190,190' : '40,0,5'},${Math.random() * .08})`; g.fillRect(Math.random() * w, Math.random() * h, 2, 2); } });
+    const stitch = texCanvas(256, 8, (g, w, h) => { g.clearRect(0, 0, w, h); g.fillStyle = '#d8434e'; for (let x = 0; x < w; x += 16) g.fillRect(x + 2, 1, 10, h - 2); });
+    stitch.wrapS = 1000; stitch.repeat.set(10, 1);
+    mk(new T.CylinderGeometry(CR, CR, CH, 40, 1, true), { map: cfelt, color: 0xffffff, roughness: 1, side: T.BackSide }, 2, CH / 2);
+    mk(new T.CylinderGeometry(CR + CT, CR + CT * .7, CH, 40, 1, true), { map: leather, color: 0xffffff, roughness: .5, side: T.FrontSide }, 3, CH / 2);
+    mk(new T.CircleGeometry(CR + .02, 40), { map: cfelt, color: 0xffffff, roughness: 1 }, 1, .005, -Math.PI / 2);
+    mk(new T.CircleGeometry(CR + CT * .7, 40), { color: 0x1d1714 }, 1, -.01, Math.PI / 2);
+    mk(new T.TorusGeometry(CR + CT / 2, CT / 2 + .02, 10, 48), { map: leather, color: 0xffffff, roughness: .45 }, 4, CH, Math.PI / 2);
+    mk(new T.TorusGeometry(CR + CT * .98, .028, 6, 64), { map: stitch, color: 0xffffff, alphaTest: .5, roughness: .8 }, 4, CH - .32, Math.PI / 2);
+    mk(new T.TorusGeometry(CR + CT * .74, .028, 6, 64), { map: stitch, color: 0xffffff, alphaTest: .5, roughness: .8 }, 4, .3, Math.PI / 2);
     cupG.visible = false; scene.add(cupG);
     // 컵 실시간 물리 세계
     cw = new CN.World({ gravity: new CN.Vec3(0, GRAV, 0) }); cw.allowSleep = true; cw.solver.iterations = 12;
@@ -500,7 +517,7 @@ const Dice3D = (() => {
     if (!hits) return;
     if (mode === '2d') { draw2d(); return; }
     let h = '';
-    if (interactive && V && V.rolled && !anim && !tweens.length && !cupHeld) {
+    if (tapOK && V && V.rolled && !anim && !tweens.length && !cupHeld) {
       const r = wrap.getBoundingClientRect(); if (!r.width) return;
       dice.forEach(d => {
         if (!d.g.visible || (d.st !== 'tray' && d.st !== 'shelf')) return;
@@ -518,7 +535,7 @@ const Dice3D = (() => {
     const tray = $('.d2-tray', wrap); if (!tray || !V) return;
     const rolling = d2roll && performance.now() < d2t;
     const face = i => rolling && d2roll.which.includes(i) ? 1 + Math.floor(Math.random() * 6) : V.dice[i];
-    const can = interactive && V.rolled && !rolling && !d2armed;
+    const can = tapOK && V.rolled && !rolling && !d2armed;
     const one = i => `<button class="d2 ${rolling && d2roll.which.includes(i) ? 'spin' : ''}${recMask && recMask[i] !== !!V.keep[i] ? ' rec' : ''}" ${can ? `data-act='{"t":"keep","i":${i}}'` : 'disabled'}>${dieSvg(face(i))}</button>`;
     const shown = V.rolled || rolling;
     tray.innerHTML = `${noShelf ? '' : `<div class="d2-shelf">${ALL().map(i => V.keep[i] && shown ? one(i) : '<i class="d2-slot"></i>').join('')}</div>`}<div class="d2-floor${d2armed ? ' armed' : ''}">${shown && !(d2armed && interactive) ? ALL().filter(i => !V.keep[i]).map(one).join('') : `<div class="d2-cup${interactive ? ' live' : ''}">${img('1f3b2')}</div>`}</div>`;
@@ -548,11 +565,11 @@ const Dice3D = (() => {
   function warnKeep() { const t = performance.now(); if (t - warnT > 2500) { warnT = t; UI.toast('지금은 보관 모드예요. 던지려면 <던지기 모드>를 눌러요'); } }
   function release(dir, pow, o) {
     if (!interactive || !ui) return;
-    myThrow = { t: performance.now() }; interactive = false;
+    myThrow = { t: performance.now() }; interactive = false; tapOK = false;
     const a = { t: 'roll', dir: [+dir[0].toFixed(3), +dir[1].toFixed(3)], pow: +clamp(pow, .2, 1).toFixed(2) };
     if (o) a.o = [+o[0].toFixed(2), +o[1].toFixed(2)];
     if (mode === '3d' && V) { const which = ALL().filter(i => !V.keep[i] || !V.rolled); const P = physThrow(which, a.dir, a.pow, a.o); a.vals = P.vals; a.tok = P.tok; }
-    if (!ui.send(a)) { myThrow = null; pendingPlan = null; frozen = false; interactive = true; if (V && V.rolled) unscoop(); else cupHeld = false; }
+    if (!ui.send(a)) { myThrow = null; pendingPlan = null; frozen = false; interactive = true; tapOK = true; if (V && V.rolled) unscoop(); else cupHeld = false; }
   }
   function bindInput(node) {
     let drag = null;
@@ -668,6 +685,7 @@ const Dice3D = (() => {
     if (mode === '2d') {
       if (V.roll && V.roll.id !== lastRoll) { lastRoll = V.roll.id; if (hooks.onThrow) { try { hooks.onThrow(V.roll); } catch (e) { console.error(e); } } d2roll = V.roll; d2armed = false; d2t = performance.now() + (TURBO ? 0 : 650); setTimeout(() => { if (hooks.onSettle) hooks.onSettle(V.roll); ui && ui.rerender(); }, TURBO ? 0 : 680); }
       interactive = mine && V.left > 0 && !(V.rolled && V.keep.every(Boolean)) && !busy();
+      tapOK = mine && V.left > 0 && V.rolled && !busy();
       if (interactive) listenMotion();
       draw2d(); return;
     }
@@ -688,6 +706,7 @@ const Dice3D = (() => {
     }
     turnKey = tk;
     interactive = mine && V.left > 0 && !(V.rolled && V.keep.every(Boolean)) && !anim;
+    tapOK = mine && V.left > 0 && V.rolled && !anim;
     if (interactive) listenMotion();
     if (V.over && !anim) { cupShow = false; setCupAlpha(0); }
     fit(); kick();

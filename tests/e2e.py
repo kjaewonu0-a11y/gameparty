@@ -41,7 +41,7 @@ LAYOUT = """(s) => { const [L, R, B] = s; const W = innerWidth, H = innerHeight,
 FACES_OK = """() => { if (typeof CUR === 'undefined' || !CUR || !CUR.S || Dice3D.busy() || !CUR.S.rolled || Dice3D.pending(CUR.S.roll)) return null;
   const f = Dice3D.faces(), d = CUR.S.dice; return f.every((v, i) => v === 0 || v === d[i]); }"""
 
-def play_to_end(pg, tag, layout_safe=(0, 0, 0), shots=True, maxsec=120):
+def play_to_end(pg, tag, layout_safe=(0, 0, 0), shots=True, maxsec=170):
     pg.evaluate(BOT); t0 = time.time(); bad = []; faces_bad = 0; faces_n = 0; shot = False
     while time.time() - t0 < maxsec:
         time.sleep(0.35)

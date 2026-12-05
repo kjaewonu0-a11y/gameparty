@@ -123,25 +123,26 @@ const Sound = {
     const bus = c.createGain(), tone = c.createBiquadFilter(); tone.type = 'lowpass';
     bus.connect(tone).connect(this.out);
     try {
-      if (kind === 'dd') { // 단단한 주사위끼리 '딱' — 맑고 짧게
-        const f = (2300 + 700 * v) * r(); tone.frequency.value = 6000;
-        bus.gain.value = .05 + .17 * v;
-        this.ping(t, f, 1, .014, bus); this.ping(t, f * 2.32, .42, .009, bus); this.ping(t, f * 3.87, .18, .006, bus);
-        this.noise(.005, .14 * v + .03, 4800, t - now, 'bandpass', 1.4);
-      } else if (kind === 'dc') { // 컵 안쪽에 부딪치는 '또각' — 통통 울림
-        const f = (980 + 260 * v) * r(); tone.frequency.value = 3800;
-        bus.gain.value = .06 + .16 * v;
-        this.ping(t, f, 1, .028, bus); this.ping(t, f * 2.04, .38, .016, bus); this.ping(t, 236 * r(), .55, .04, bus);
-        this.noise(.005, .12 * v + .03, 3000, t - now, 'bandpass', 1.4);
-      } else if (kind === 'dw') { // 나무 테두리 '똑'
-        const f = (1250 + 240 * v) * r(); tone.frequency.value = 4500;
+      // 소리 결: 실제 주사위 트레이 녹음처럼 120~300Hz 몸통 + 1~1.6kHz 나무 울림, 4kHz 위는 거의 없게 (쨍그랑 X)
+      if (kind === 'dd') { // 주사위끼리 '딱' — 높지 않게, 짧게
+        const f = (1450 + 260 * v) * r(); tone.frequency.value = 3200;
         bus.gain.value = .05 + .15 * v;
-        this.ping(t, f, 1, .022, bus); this.ping(t, f * 2.71, .35, .012, bus); this.ping(t, 330 * r(), .4, .03, bus);
-      } else { // 펠트 바닥 '톡' — 부드럽고 낮게
-        const f = (540 + 140 * v) * r(); tone.frequency.value = 2400;
-        bus.gain.value = .07 + .2 * v;
-        this.ping(t, f, 1, .02, bus); this.ping(t, f * 2.6, .25, .01, bus); this.ping(t, 150 * r(), .7, .035, bus);
-        this.noise(.008, .1 * v + .02, 900, t - now, 'lowpass', .7);
+        this.ping(t, f, 1, .011, bus); this.ping(t, f * 1.52, .3, .008, bus); this.ping(t, 280 * r(), .45, .02, bus);
+        this.noise(.006, .07 * v + .02, 1700, t - now, 'bandpass', 1.1);
+      } else if (kind === 'dc') { // 가죽 컵 안에서 '달각' — 펠트에 먹혀 뭉툭하게
+        const f = (1150 + 220 * v) * r(); tone.frequency.value = 2200;
+        bus.gain.value = .06 + .15 * v;
+        this.ping(t, f, .55, .012, bus); this.ping(t, 210 * r(), 1, .022, bus);
+        this.noise(.007, .08 * v + .02, 1300, t - now, 'bandpass', .9);
+      } else if (kind === 'dw') { // 테두리 '똑'
+        const f = (1050 + 200 * v) * r(); tone.frequency.value = 2800;
+        bus.gain.value = .05 + .14 * v;
+        this.ping(t, f, 1, .02, bus); this.ping(t, f * 1.6, .25, .01, bus); this.ping(t, 240 * r(), .6, .03, bus);
+      } else { // 펠트 바닥 '툭' — 낮은 몸통 + 판이 살짝 울림
+        const f = (1080 + 120 * v) * r(); tone.frequency.value = 2400;
+        bus.gain.value = .07 + .19 * v;
+        this.ping(t, 170 * r(), 1, .03, bus); this.ping(t, f, .38, .028, bus); this.ping(t, f * .74, .2, .02, bus);
+        this.noise(.01, .08 * v + .02, 700, t - now, 'lowpass', .7);
       }
     } catch (e) { }
     setTimeout(() => { try { bus.disconnect(); } catch (e) { } }, 400);
@@ -302,7 +303,7 @@ const UI = {
   },
   closeModal() { if (this._modal && this._modal.dismiss !== null) { this._modal.done(this._modal.dismiss); return true; } return !!this._modal; },
   bubble(target, text, ms = 1700) {
-    if (!target || !text) return;
+    if (!target || !text || target.isConnected === false) return;
     const b = el('div', 'bubble', esc(text)); document.body.appendChild(b);
     const r = target.getBoundingClientRect(), bw = b.offsetWidth, bh = b.offsetHeight;
     const ap = getComputedStyle($('#app')), sl = parseFloat(ap.paddingLeft) || 0, sr = parseFloat(ap.paddingRight) || 0; // 가로 화면 노치 쪽 피하기
@@ -472,7 +473,7 @@ function showEvents(ev, V) {
   let delay = 0;
   for (const e of ev) {
     switch (e.t) {
-      case 'say': { const n = seatNode(e.s); setTimeout(() => UI.bubble(n, e.x), delay); delay += 120; break; }
+      case 'say': { setTimeout(() => UI.bubble(seatNode(e.s), e.x), delay); delay += 120; break; } // 화면이 다시 그려졌을 수 있어서 띄울 때 자리를 찾음
       case 'sfx': Sound.play(e.n); break;
       case 'float': UI.float(seatNode(e.s) || $('#table'), e.x, e.c || ''); break;
       case 'toast': UI.toast(e.x); break;

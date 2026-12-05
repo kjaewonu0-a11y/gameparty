@@ -510,7 +510,7 @@ input, textarea { -webkit-user-select: text; user-select: text; }
 
 /* ---------- 야추 ---------- */
 .yt { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; padding-bottom: 6px; }
-.yt-tray { position: relative; flex: 1 1 auto; min-height: 190px; border-radius: 18px; overflow: hidden; background: rgba(0, 0, 0, .14); }
+.yt-tray { position: relative; flex: 1 1 auto; min-height: 190px; border-radius: 18px; overflow: hidden; background: #e2b27a; }
 .d3-wrap { position: absolute; inset: 0; }
 .d3-canvas { width: 100%; height: 100%; display: block; touch-action: none; }
 .d3-hits { position: absolute; inset: 0; pointer-events: none; }
@@ -549,9 +549,9 @@ tr.dxrow td.pv { box-shadow: inset 0 0 0 2px #8338ec; color: #5b1fb3; background
 .ytot td { font-size: 15px; color: var(--ink); background: #fff1c9; border-bottom: 0; }
 .dxm-next { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; margin-bottom: 2px; } .dxm .dxd { width: 17px; height: 17px; }
 /* 2D 대체 화면 (WebGL이 안 될 때) */
-.d2-tray { position: absolute; inset: 0; display: flex; flex-direction: column; padding: 26px 10px 36px; gap: 10px; background: #17866b; border: 6px solid #e8954a; border-radius: 18px; }
-.d2-shelf { display: flex; justify-content: center; gap: 6px; padding: 6px; background: #f6d9a6; border-radius: 10px; min-height: 54px; }
-.d2-slot { width: 42px; height: 42px; border: 2px dashed rgba(160, 96, 40, .35); border-radius: 10px; }
+.d2-tray { position: absolute; inset: 0; display: flex; flex-direction: column; padding: 26px 10px 36px; gap: 10px; background: #9b1b24; border: 8px solid #24262a; border-radius: 18px; box-shadow: 0 0 0 9999px #e2b27a; }
+.d2-shelf { display: flex; justify-content: center; gap: 6px; padding: 6px; background: #1e2023; border-radius: 10px; min-height: 54px; }
+.d2-slot { width: 42px; height: 42px; background: #0d0e0f; border: 1px solid rgba(255, 255, 255, .08); border-radius: 10px; }
 .d2-floor { flex: 1; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; touch-action: none; }
 .d2 { width: 50px; height: 50px; border: 0; background: none; padding: 0; cursor: pointer; }
 .d2 .die2 { width: 100%; height: 100%; } .d2.spin { animation: d2spin .18s linear infinite; } .d2.rec { filter: drop-shadow(0 0 6px #ffd166) drop-shadow(0 0 3px #ffd166); }
@@ -975,3 +975,10 @@ body.fx-shake #app { animation: fxShake .45s linear; }
 
 .bd-tm { font-style: normal; font-size: 10px; color: #fff; border-radius: 6px; padding: 0 4px; margin-right: 3px; vertical-align: 1px; }
 .bd-tm.t0 { background: #1e63c8; } .bd-tm.t1 { background: #e63946; }
+
+.hw-spick { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-end; gap: 8px; padding: 4px; }
+.hw-spick .sp-c { display: flex; flex-direction: column; align-items: center; gap: 2px; } .hw-spick .sp-c small { color: #fff; font-size: 11px; max-width: 64px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.hw-spick .sp-c.win .hw { box-shadow: 0 0 0 3px var(--yellow), 0 0 14px var(--yellow); } .hw-spick .sp-c.win small { color: var(--yellow); }
+.hw-spick .hw.pickable { cursor: pointer; animation: hwPick 1.2s ease-in-out infinite; }
+@keyframes hwPick { 50% { transform: translateY(-4px); } }
+.hw-wish { font-size: 10px; color: rgba(255, 255, 255, .7); } .hw-wish.on { color: var(--yellow); }
