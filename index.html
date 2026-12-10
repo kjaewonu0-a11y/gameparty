@@ -5986,28 +5986,34 @@ const BGM = {
 if (typeof document !== 'undefined' && document.addEventListener) document.addEventListener('visibilitychange', () => { if (!BGM.on) return; if (document.hidden) { BGM.hold(); clearTimeout(BGM.holdT); } else BGM.resume(); });
 
 const UI = {
-  _modal: null,
+  _modal: null, _all: new Set(),
   toast(msg, ms = 1700) {
     const t = el('div', 'toast', msg); document.body.appendChild(t);
     requestAnimationFrame(() => t.classList.add('on'));
     setTimeout(() => { t.classList.remove('on'); setTimeout(() => t.remove(), 300); }, TURBO ? 200 : ms);
   },
-  modal({ title = '', icon = '', html = '', buttons = [{ label: '확인', v: true, cls: 'yellow' }], dismiss = null, cls = '', onOpen = null, sticky = false } = {}) {
-    if (this._modal && this._modal.sticky && !sticky) return Promise.resolve(dismiss); // 결과 창은 늦게 눌린 다른 창이 덮어 닫지 못하게
-    if (this._modal) this._modal.done(this._modal.dismiss);
+  /** over: 지금 창을 닫지 않고 그 위에 띄움(나가기 확인 등) · back: 뒤로가기(안드로이드)를 누르면 이 값으로 닫음 */
+  modal({ title = '', icon = '', html = '', buttons = [{ label: '확인', v: true, cls: 'yellow' }], dismiss = null, cls = '', onOpen = null, sticky = false, over = false, back } = {}) {
+    if (!over) {
+      if (this._modal && this._modal.sticky && !sticky) return Promise.resolve(dismiss); // 결과 창은 늦게 눌린 다른 창이 덮어 닫지 못하게
+      if (this._modal) this._modal.done(this._modal.dismiss);
+    }
+    const prev = over ? this._modal : null;
     return new Promise(res => {
       const wrap = el('div', 'modal-wrap');
       wrap.innerHTML = `<div class="modal ${cls}">${icon ? `<div class="m-icon">${img(icon)}</div>` : ''}${title ? `<h2>${title}</h2>` : ''}<div class="m-body">${html}</div><div class="m-btns"></div></div>`;
       const bx = $('.m-btns', wrap);
-      const m = { wrap, dismiss, sticky, done: null };
-      m.done = v => { if (this._modal === m) this._modal = null; wrap.classList.add('out'); setTimeout(() => wrap.remove(), 180); res(v); };
+      const m = { wrap, dismiss, sticky, back, done: null };
+      m.done = v => { if (m.closed) return; m.closed = true; this._all.delete(m); if (this._modal === m) this._modal = prev && !prev.closed ? prev : null; wrap.classList.add('out'); setTimeout(() => wrap.remove(), 180); res(v); };
       buttons.forEach(b => { const e = el('button', 'btn ' + (b.cls || 'white'), b.label); e.onclick = () => { Sound.play('click'); m.done(typeof b.v === 'function' ? b.v(wrap) : b.v); }; bx.appendChild(e); });
       if (dismiss !== null) wrap.addEventListener('click', e => { if (e.target === wrap) m.done(dismiss); });
-      document.body.appendChild(wrap); this._modal = m;
+      document.body.appendChild(wrap); this._modal = m; this._all.add(m);
       if (onOpen) onOpen(wrap);
     });
   },
   closeModal() { if (this._modal && this._modal.dismiss !== null) { this._modal.done(this._modal.dismiss); return true; } return !!this._modal; },
+  /** 열린 창을 모두 닫음 (게임에서 나갈 때: 차례 넘기기 가리개·점수 기록 창 등이 남지 않게) */
+  closeAll() { [...this._all].forEach(m => m.done(m.back !== undefined ? m.back : m.dismiss)); },
   bubble(target, text, ms = 1700) {
     if (!target || !text || target.isConnected === false) return;
     const b = el('div', 'bubble', esc(text)); document.body.appendChild(b);
@@ -6070,8 +6076,18 @@ class Match {
     this.ui = { me: this.viewSeat, prev: new Map(), local: {}, send: a => this.submit(this.viewSeat, a), submitAs: (seat, a) => this.submit(seat, a), rerender: () => this.render(null), onUi: (n, t) => { if (this.G.onUi) this.G.onUi(n, t, this.ui, this.lastView); } };
     this.timers = [];
   }
-  kill() { if (!this.alive) return; this.alive = false; this.timers.forEach(clearTimeout); const w = this.waiter; this.waiter = null; if (w) { w.timers.forEach(clearTimeout); w.rej(ABORT); } }
-  wait(ms) { return new Promise((res, rej) => { const t = setTimeout(() => this.alive ? res() : rej(ABORT), ms * speedF()); this.timers.push(t); }); }
+  kill() {
+    if (!this.alive) return; this.alive = false; this.timers.forEach(clearTimeout); const w = this.waiter; this.waiter = null; if (w) { w.timers.forEach(clearTimeout); w.rej(ABORT); }
+    if (this.waits) { this.waits.forEach(r => r(ABORT)); this.waits.clear(); } // 연출을 기다리던 중에 나가도 run()이 멈춰 있지 않게
+    if (this.curtainM) this.curtainM.done(null);
+  }
+  wait(ms) {
+    return new Promise((res, rej) => {
+      if (!this.alive) return rej(ABORT);
+      const ws = this.waits || (this.waits = new Set()); ws.add(rej);
+      const t = setTimeout(() => { ws.delete(rej); this.alive ? res() : rej(ABORT); }, ms * speedF()); this.timers.push(t);
+    });
+  }
   promptFor(seat) {
     const pr = this.prompt; if (!pr) return null;
     if (pr.seat === seat || (pr.race && pr.race.seats.includes(seat))) return { type: pr.type, opts: pr.opts || {}, race: !!pr.race };
@@ -6096,7 +6112,12 @@ class Match {
   setCover(on) { this.covered = on; const t = $('#table'), b = $('#bar'); if (t) t.classList.toggle('covered', on); if (b) b.classList.toggle('covered', on); }
   async curtain(seat) {
     const p = this.players[seat];
-    await UI.modal({ icon: p.av, title: `${esc(p.name)} 차례예요`, html: '<p>다른 사람은 화면을 보지 마세요!<br>기기를 넘겨받았으면 눌러 주세요.</p>', buttons: [{ label: '준비됐어요', v: true, cls: 'yellow' }], cls: 'curtain' });
+    while (this.alive) { // 가리개에서도 나갈 수 있게 (전에는 화면을 다 덮어 뒤로 버튼을 못 눌렀음)
+      const pr = UI.modal({ icon: p.av, title: `${esc(p.name)} 차례예요`, html: '<p>다른 사람은 화면을 보지 마세요!<br>기기를 넘겨받았으면 눌러 주세요.</p>', buttons: [{ label: '나가기', v: 'leave', cls: 'white' }, { label: '준비됐어요', v: true, cls: 'yellow' }], cls: 'curtain', back: 'leave' });
+      this.curtainM = UI._modal; const v = await pr; this.curtainM = null;
+      if (v === 'leave' && this.alive && typeof App !== 'undefined' && App.back) { await App.back(); continue; }
+      return;
+    }
   }
   async run() {
     const G = this.G, S = this.S;
@@ -7858,7 +7879,7 @@ function yScoreSheet(V, ui, pre) {
   let sel = open.includes(pre) ? pre : null;
   const cell = c => { const pv = yScore(V.dice, c); return `<button class="ysc-b${pv ? '' : ' zero'}${c === sel ? ' on' : ''}${c === rec ? ' rec' : ''}" data-c="${c}"><span>${Y_UP.includes(c) ? dieSvg(+c[1], 'yd') : ''}${Y_NAME[c]}</span><b>${pv}</b></button>`; };
   const html = `<div class="ysc-dice">${V.dice.map(v => dieSvg(v, 'yd')).join('')}</div><div class="ysc-grid">${open.map(cell).join('')}</div><button class="btn yellow big ysc-ok" disabled><span>칸을 골라요</span></button>`;
-  UI.modal({ title: '점수 기록', html, cls: 'ysc', dismiss: null, buttons: [{ label: '닫기', v: null, cls: 'white' }], onOpen: w => {
+  UI.modal({ title: '점수 기록', html, cls: 'ysc', dismiss: null, back: null, buttons: [{ label: '닫기', v: null, cls: 'white' }], onOpen: w => {
     const ok = w.querySelector('.ysc-ok'), mine = UI._modal; let sent = false; // 이 창만 닫음 (두 번 눌러도 다른 창·결과 창을 닫지 않게)
     const upd = () => { w.querySelectorAll('.ysc-b').forEach(b => b.classList.toggle('on', b.dataset.c === sel)); ok.disabled = !sel; ok.innerHTML = sel ? `<span>${Y_NAME[sel]}에 <b>${yScore(V.dice, sel)}점</b> 기록</span>` : '<span>칸을 골라요</span>'; };
     w.querySelector('.ysc-grid').addEventListener('click', e => { const b = e.target.closest('.ysc-b'); if (!b) return; Sound.play('click'); sel = b.dataset.c; upd(); });
@@ -11583,7 +11604,7 @@ GAMES.mahjong = {
     if (S.phase === 'end') return { type: 'end', race: { seats: [0, 1, 2, 3] } };
     if (S.phase === 'call') { const q = S.callQ[0]; return { seat: q.seat, type: 'call', opts: q }; }
     const P = S.p[S.turn];
-    const auto = P.riichi && S.drawn && !mjCanTsumo(S, S.turn) ? 650 : undefined;
+    const auto = P.riichi && S.drawn && !mjCanTsumo(S, S.turn) && !mjKanOpts(S, S.turn).length ? 650 : undefined; // 리치 중이라도 안깡할 수 있으면 직접 고르게
     return { seat: S.turn, type: 'turn', auto, quiet: !S.drawn };
   },
   think(pr) { return pr.type === 'call' ? 500 : 750; },
@@ -11714,6 +11735,7 @@ function mjAct(S, seat, a) {
   const P = S.p[seat];
   if (a.t === 'tsumo') { if (!mjCanTsumo(S, seat)) return false; mjAgari(S, seat, -1, S.drawn, true, ev); return ev; }
   if (a.t === 'auto') { if (!P.riichi || !S.drawn) return false; return mjDiscard(S, seat, S.drawn, false, ev); }
+  if (a.t === 'kyuushu') { if (!mjKyuushuOk(S, seat)) return false; mjAbort(S, seat, ev); return ev; }
   if (a.t === 'ankan' || a.t === 'kakan') {
     if (!S.drawn || S.kans >= 4 || !S.wall.length) return false;
     const opts = mjKanOpts(S, seat); const o = opts.find(x => x.t === a.t && x.k === a.k); if (!o) return false;
@@ -11814,6 +11836,17 @@ function mjRyuukyoku(S) {
   S.renchan = ten[S.dealer]; S.drawRound = true;
   S.phase = 'end'; S.callQ = [];
 }
+/** 구종구패: 첫 차례(그 전에 아무도 치·퐁·깡을 안 했을 때)에 1·9·글자패가 9종류 이상이면 패를 보여 주고 유국을 선언할 수 있음 */
+function mjYaoKinds(P) { return new Set(P.hand.filter(t => mjYao(t.k)).map(t => t.k)).size; }
+function mjKyuushuOk(S, i) {
+  const P = S.p[i];
+  return S.phase === 'turn' && S.turn === i && S.noCall && !P.discarded && !!S.drawn && !P.melds.length && mjYaoKinds(P) >= 9;
+}
+function mjAbort(S, seat, ev) {
+  S.hr = { kind: 'draw', abort: '구종구패', who: seat, ten: [false, false, false, false], deltas: [0, 0, 0, 0], hands: S.p.map((Q, i) => i === seat ? Q.hand.slice().sort(mjSort) : null) };
+  S.renchan = true; S.drawRound = true; S.phase = 'end'; S.callQ = []; // 선은 그대로, 본장 +1
+  ev.push({ t: 'say', s: seat, x: '구종구패!' }, { t: 'banner', x: '구종구패 · 유국' });
+}
 function mjNextHand(S) {
   S.handsPlayed++;
   const draw = S.hr && S.hr.kind === 'draw';
@@ -11884,7 +11917,8 @@ function mjAi(S, me, pr, lv) {
   }
   // 내 차례
   if (S.drawn && mjCanTsumo(S, me)) return { t: 'tsumo' };
-  if (P.riichi) return S.drawn ? { t: 'auto' } : { t: 'discard', id: P.hand[P.hand.length - 1].id };
+  if (P.riichi) { const rk = S.drawn && lv >= 1 && mjKanOpts(S, me).find(o => o.t === 'ankan'); if (rk) return { t: 'ankan', k: rk.k }; return S.drawn ? { t: 'auto' } : { t: 'discard', id: P.hand[P.hand.length - 1].id }; }
+  if (mjKyuushuOk(S, me) && mjYaoKinds(P) < (lv >= 1 ? 11 : 10)) return { t: 'kyuushu' };
   if (lv >= 1) { const ko = mjKanOpts(S, me).find(o => o.t === 'ankan'); if (ko) { const c = mjCounts(P.hand.map(t => t.k)); c[ko.k] = 0; const shK = mjShanten(c, P.melds.length + 1); c[ko.k] = 4; const shN = Math.min(...mjEvalDiscards(S, me, false).map(r => r.sh)); if (shK <= shN) return { t: 'ankan', k: ko.k }; } }
   const ev = mjEvalDiscards(S, me, lv >= 1).filter(r => !(S.kuikae && S.kuikae.ks.includes(r.k)));
   const doras = new Set(S.dead.slice(0, S.doraN).map(t => mjDoraOf(t.k)));
@@ -11938,7 +11972,7 @@ function mjView(S, me) {
     dora: S.dead.slice(0, S.doraN).map(t => ({ k: t.k, red: t.red })), seatWind: [0, 1, 2, 3].map(i => mjSeatWind(S, i)),
     hand: P.hand.slice().sort(mjSort), drawnId: my && S.drawn ? S.drawn.id : null,
     p: S.p.map(Q => ({ n: Q.hand.length, melds: Q.melds.map(m => ({ t: m.t, k: m.k, open: m.open, tiles: m.tiles.map(t => ({ k: t.k, red: t.red, id: t.id })), from: m.from, called: m.called, added: m.added })), disc: Q.disc.slice(), riichi: Q.riichi })),
-    canTsumo: !!ct, riichiOpts: my ? mjRiichiOpts(S, me) : [], kanOpts: my ? mjKanOpts(S, me) : [], kuikae: my && S.kuikae ? S.kuikae.ks : [],
+    canTsumo: !!ct, riichiOpts: my ? mjRiichiOpts(S, me) : [], kanOpts: my ? mjKanOpts(S, me) : [], kyuushu: my && mjKyuushuOk(S, me), kuikae: my && S.kuikae ? S.kuikae.ks : [],
     call: S.phase === 'call' && S.callQ[0] && S.callQ[0].seat === me ? S.callQ[0] : null, last: S.last ? { seat: S.last.seat, k: S.last.tile.k, red: S.last.tile.red } : null,
     waits: P.hand.length % 3 === 1 && mjShanten(mjCounts(P.hand.map(t => t.k)), P.melds.length) === 0 ? mjWaits(mjCounts(P.hand.map(t => t.k)), P.melds.length) : [],
     furiten: mjFuriten(S, me), hr: S.hr, endsGame: S.phase === 'end' && ((!S.renchan && S.round >= S.lastR) || S.pts.some(p => p < 0)), lastR: S.lastR,
@@ -12107,19 +12141,20 @@ function mjRender(V, ui) {
     acts += A('스킵', { t: 'pass' }, 's', { hint: rec && rec.t === 'pass' });
     note = `${MT(V.last)} ${esc(V.P[V.last.seat].name)}의 버림패`;
   } else if (live && myTurn) {
+    V.kanOpts.forEach(o => { acts += A(`깡 <span class="mini">${MT({ k: o.k })}</span>`, { t: o.t, k: o.k }, 'g', { hint: rec && (rec.t === 'ankan' || rec.t === 'kakan') && rec.k === o.k }); }); // 같은 패 4장(안깡) · 퐁 + 1장(가깡) — 리치 중에도 대기가 안 바뀌면 안깡
+    if (V.kyuushu) acts += A('구종구패<small>유국</small>', { t: 'kyuushu' }, 's', { hint: rec && rec.t === 'kyuushu' });
     if (!P.riichi) {
-      V.kanOpts.forEach(o => { acts += A(`깡 <span class="mini">${MT({ k: o.k })}</span>`, { t: o.t, k: o.k }, 'g'); });
       if (V.riichiOpts.length) acts += A(riichiMode ? '리치 취소' : '리치', null, riichiMode ? 's' : 'o', { ui: 'riichi', hint: rec && rec.riichi });
     }
     if (V.canTsumo) acts += A('쯔모', { t: 'tsumo' }, 'r', { hint: rec && rec.t === 'tsumo' });
-    note = P.riichi ? '리치 중 · 뽑은 패를 자동으로 버려요' : riichiMode ? '<b>리치</b>: 빛나는 패 중 하나를 버려요' : '버릴 패를 <b>두 번</b> 누르세요';
+    note = V.kyuushu ? '<b>1·9·글자패가 9종류 이상</b>! 원하면 <b>구종구패</b>로 이번 판을 무르고 다시 해요' : P.riichi && V.kanOpts.length ? '리치 중 · <b>깡</b>을 하거나 뽑은 패를 두 번 눌러 버려요' : P.riichi ? '리치 중 · 뽑은 패를 자동으로 버려요' : riichiMode ? '<b>리치</b>: 빛나는 패 중 하나를 버려요' : '버릴 패를 <b>두 번</b> 누르세요';
   } else if (live) note = waitMsg(V);
   const actBox = `<div class="mjs-side" style="bottom:${px(G.handH + 4)}">${acts ? `<div class="mjs-acts">${acts}</div>` : ''}${note ? `<div class="mjs-note">${note}</div>` : ''}${waits}</div>`;
   // 기계 신 · 한 국 결과
   let dx = '';
   if (V.dxm && live) {
     const d = V.dxm; let h = d.next && d.next.length ? `다음에 뽑을 패 ${d.next.map(k => MT({ k })).join('')}<br>` : '';
-    h += rec ? (rec.t === 'tsumo' ? '<b>쯔모!</b>' : rec.t === 'discard' ? `빛나는 패를 버리세요${rec.riichi ? ' (<b>리치</b>)' : ''}` : rec.t === 'ron' ? '<b>론!</b>' : rec.t === 'pass' ? '<b>스킵</b>이 좋아요' : `<b>${{ pon: '퐁', chi: '치', kan: '깡' }[rec.t] || ''}</b>이 좋아요`) : '';
+    h += rec ? (rec.t === 'tsumo' ? '<b>쯔모!</b>' : rec.t === 'discard' ? `빛나는 패를 버리세요${rec.riichi ? ' (<b>리치</b>)' : ''}` : rec.t === 'ron' ? '<b>론!</b>' : rec.t === 'pass' ? '<b>스킵</b>이 좋아요' : rec.t === 'kyuushu' ? '<b>구종구패</b>로 무르는 게 좋아요' : `<b>${{ pon: '퐁', chi: '치', kan: '깡', ankan: '깡', kakan: '깡' }[rec.t] || ''}</b>이 좋아요`) : '';
     if (d.danger && d.danger.length) h += '<br><small>빨간 테두리 = 상대가 기다리는 패</small>';
     dx = `<div class="mjs-dxm">${dxmBox(d, h)}</div>`;
   }
@@ -12143,7 +12178,8 @@ function mjResultHTML(V) {
       <div class="mj-rdora">도라 표시 ${h.dora.map(k => MT({ k }, { cls: 'xs' })).join('')}${h.ura && h.ura.length ? ` · 뒷도라 표시 ${h.ura.map(k => MT({ k }, { cls: 'xs' })).join('')}` : ''}</div>
       <div class="mj-ry">${r.yaku.map(y => `<span>${MJ_YAKU_NAME[y[0]] || y[0]} <b>${r.ym ? '역만' : y[1] + '판'}</b></span>`).join('')}</div>
       <div class="mj-rs">${r.ym ? '' : `${r.han}판 ${r.fu}부 `}${r.limit ? `<b>${r.limit}</b> ` : ''}${r.pay.ron ? r.pay.ron.toLocaleString() + '점' : r.pay.all ? `${r.pay.all.toLocaleString()} 올` : `${r.pay.ko.toLocaleString()} / ${r.pay.oya.toLocaleString()}`}</div>`;
-  } else body = `<div class="mj-rh"><b>유국</b> · 텐파이: ${h.ten.map((t, i) => t ? esc(V.P[i].name) : '').filter(Boolean).join(', ') || '없음'}</div>${h.hands.map((x, i) => x ? `<div class="mj-rt"><small>${esc(V.P[i].name)}</small>${x.map(t => MT(t, { cls: 'xs' })).join('')}</div>` : '').join('')}`;
+  } else if (h.abort) body = `<div class="mj-rh">${img(V.P[h.who].av)}<b>유국 · ${h.abort}</b> <small>${esc(V.P[h.who].name)}: 1·9·글자패 9종류 이상</small></div><div class="mj-rt">${h.hands[h.who].map(t => MT(t, { cls: 'sm' + (mjYao(t.k) ? ' last' : '') })).join('')}</div><p class="small">점수는 그대로, 선은 한 번 더 (본장 +1)</p>`;
+  else body = `<div class="mj-rh"><b>유국</b> · 텐파이: ${h.ten.map((t, i) => t ? esc(V.P[i].name) : '').filter(Boolean).join(', ') || '없음'}</div>${h.hands.map((x, i) => x ? `<div class="mj-rt"><small>${esc(V.P[i].name)}</small>${x.map(t => MT(t, { cls: 'xs' })).join('')}</div>` : '').join('')}`;
   const d = `<div class="mj-rd">${h.deltas.map((v, i) => `<span class="${v > 0 ? 'up' : v < 0 ? 'dn' : ''}">${esc(V.P[i].name)} ${v > 0 ? '+' : ''}${v.toLocaleString()}</span>`).join('')}</div>`;
   return `<div class="mj-res">${body}${d}</div>`;
 }
@@ -12283,7 +12319,7 @@ const MAHJONG_RULES = [
   ['패 읽는 법', `<table class="rb-tbl"><tr><td>만</td><td>${mjEx('0,2,4,6,8')}<br>위는 한자 숫자(一 二 三…), 아래는 萬. 1~9</td></tr><tr><td>통</td><td>${mjEx('9,11,13,15,17')}<br><b>동그라미 개수</b>가 숫자예요</td></tr><tr><td>삭</td><td>${mjEx('18,20,22,24,26')}<br><b>대나무 개수</b>가 숫자예요 (1삭만 새 그림)</td></tr><tr><td>바람패</td><td>${mjEx('27,28,29,30')} 동 · 남 · 서 · 북</td></tr><tr><td>삼원패</td><td>${mjEx('31,32,33')} 백(빈 패) · 발(초록) · 중(빨강)</td></tr></table><p>패마다 4장씩, 모두 136장이에요. 빨간 5 <span class="rb-mj">${MT({ k: 13, red: 1 }, { cls: 'sm' })}</span> 는 점수가 조금 더 붙는 보너스(적도라)예요.</p><p class="small">패 아래 <b>한글 이름표</b>(1만 · 5통 · 동 · 중…)를 켜 두면 한자를 몰라도 돼요. 게임 왼쪽 위 <b>한글</b> 버튼이나 설정에서 켜고 꺼요.</p>`],
   ['완성된 모양 (나기)', `<p>14장을 <b>몸통 4개 + 머리 1개</b>로 나누면 완성이에요.</p><ul><li><b>몸통</b> = 같은 패 3장 ${mjEx('13,13,13')} 또는 같은 무늬의 <b>연속 숫자</b> 3장 ${mjEx('0,1,2')}<br><small>9 다음 1로는 안 이어져요. 바람·삼원패는 연속이 없어요.</small></li><li><b>머리</b> = 같은 패 2장 ${mjEx('27,27')}</li></ul><p>예: ${mjEx('0,1,2')} ${mjEx('13,13,13')} ${mjEx('20,21,22')} ${mjEx('31,31,31')} ${mjEx('27,27')}</p><p><b>1장만 더 오면 완성</b>인 상태를 <b>텐파이</b>(대기)라고 해요.</p><p class="small">특별한 완성: 머리만 7개(치또이쯔), 1·9·글자패 13종을 한 장씩 + 아무거나 1장 더(국사무쌍).</p>`],
   ['역 — 꼭 1개는 있어야 나요', `<p>모양을 다 맞춰도 <b>역</b>(점수가 붙는 조건)이 하나도 없으면 날 수 없어요. 처음엔 아래 4개만 알면 충분해요.</p><table class="rb-tbl"><tr><td>리치</td><td>아무것도 <b>부르지 않고</b>(치·퐁·깡 없이) 텐파이가 되면 <b>리치</b> 버튼! 1,000점을 걸고, 그 뒤로는 손패를 못 바꿔요. <b>가장 쉬운 역</b>이에요.</td></tr><tr><td>멘젠 쯔모</td><td>아무것도 부르지 않고 <b>내가 뽑은 패</b>로 완성</td></tr><tr><td>탕야오</td><td><b>2~8 숫자패</b>로만 완성 (1 · 9 · 글자패 없이) ${mjEx('1,2,3')}</td></tr><tr><td>역패</td><td><b>백 · 발 · 중</b> 중 하나를 3장 ${mjEx('33,33,33')}, 또는 <b>동</b>(판 바람)이나 <b>내 자리 바람</b>을 3장</td></tr></table><p class="small">팁: 처음엔 <b>아무것도 부르지 말고 리치</b>를 노리세요. 부르면 리치를 못 해요.</p>`],
-  ['버튼 설명', '<table class="rb-tbl"><tr><td>패 두 번</td><td>한 번 누르면 고르고, 한 번 더 누르면 버려요</td></tr><tr><td>쯔모</td><td>내가 뽑은 패로 완성! (나머지 3명이 나눠 내요)</td></tr><tr><td>론</td><td>남이 버린 패로 완성! (버린 사람이 혼자 내요)</td></tr><tr><td>치</td><td><b>왼쪽 사람</b>이 버린 패를 가져와 연속 3장 만들기</td></tr><tr><td>퐁</td><td><b>누구든</b> 버린 패를 가져와 같은 패 3장 만들기</td></tr><tr><td>깡</td><td>같은 패 4장 (한 장을 더 뽑아요)</td></tr><tr><td>리치</td><td>텐파이 선언. 빛나는 패 중 하나를 버려요</td></tr><tr><td>스킵</td><td>안 가져오고 넘기기</td></tr></table><p class="small">치 · 퐁 · 깡을 하면 그 패들이 공개되고, <b>리치를 못 하고</b>, 어떤 역은 점수가 줄어요.</p>'],
+  ['버튼 설명', '<table class="rb-tbl"><tr><td>패 두 번</td><td>한 번 누르면 고르고, 한 번 더 누르면 버려요</td></tr><tr><td>쯔모</td><td>내가 뽑은 패로 완성! (나머지 3명이 나눠 내요)</td></tr><tr><td>론</td><td>남이 버린 패로 완성! (버린 사람이 혼자 내요)</td></tr><tr><td>치</td><td><b>왼쪽 사람</b>이 버린 패를 가져와 연속 3장 만들기</td></tr><tr><td>퐁</td><td><b>누구든</b> 버린 패를 가져와 같은 패 3장 만들기</td></tr><tr><td>깡</td><td>같은 패 4장을 내려놓고 한 장 더 뽑아요. <b>내 차례</b>에는 손에 4장이 모였을 때(안깡), 퐁 한 패의 4번째가 왔을 때(가깡) 할 수 있어요. 리치 중에도 방금 뽑은 패로 4장이 되고 기다리는 패가 안 바뀌면 안깡 OK</td></tr><tr><td>구종구패</td><td><b>첫 차례</b>(아무도 부르기 전)에 1·9·글자패가 <b>9종류 이상</b>이면 패를 보여 주고 이번 판을 물러요(점수 그대로, 선은 한 번 더)</td></tr><tr><td>리치</td><td>텐파이 선언. 빛나는 패 중 하나를 버려요</td></tr><tr><td>스킵</td><td>안 가져오고 넘기기</td></tr></table><p class="small">치 · 퐁 · 깡을 하면 그 패들이 공개되고, <b>리치를 못 하고</b>, 어떤 역은 점수가 줄어요.</p>'],
   ['점수 쉽게', '<p>어려운 역을 많이 모을수록 <b>판</b>이 늘고 점수가 커져요. <b>도라</b>(왼쪽 위에 보이는 패의 <b>다음</b> 패: 3만이 보이면 4만, 9 다음은 1, 북 다음은 동)는 1장마다 1판 더! 단, 도라는 역이 아니라 보너스라서 도라만으로는 못 나요.</p><table class="rb-tbl"><tr><td>1판</td><td>1,000점부터</td></tr><tr><td>3판</td><td>3,900점쯤</td></tr><tr><td>5판</td><td>만관 8,000</td></tr><tr><td>6~7판</td><td>하네만 12,000</td></tr><tr><td>8~10판</td><td>배만 16,000</td></tr><tr><td>11~12판</td><td>삼배만 24,000</td></tr><tr><td>13판 · 역만</td><td>32,000</td></tr></table><ul><li><b>선</b>(이번 판 주인, 빨간 표시)은 받는 점수가 <b>1.5배</b>예요.</li><li>선이 이기거나 텐파이로 끝나면 선을 한 번 더 해요(본장 +300).</li><li>패가 다 떨어지면(유국) 텐파이인 사람이 아닌 사람에게서 모두 3,000점을 받아요.</li></ul>'],
   ['조심할 것 (후리텐)', '<p>내가 기다리는 패를 <b>내가 이미 버린 적이 있으면</b> 그 패로는 <b>론을 못 해요</b>(쯔모는 돼요).</p><p class="small">론할 수 있던 패를 넘기면 다음 내 차례까지 론을 못 하고, 리치 중이면 그 판 끝까지 못 해요. 쉬움 난이도에선 대기 패와 후리텐을 화면에 보여 줘요.</p>'],
   ['역 전체 목록', '<table class="rb-tbl"><tr><td>1판</td><td>리치 · 일발(리치 후 한 바퀴 안에 완성) · 멘젠 쯔모 · 탕야오 · 핑후(몸통이 모두 연속 3장 + 양쪽 대기) · 이페코(똑같은 연속 3장 두 벌) · 역패 · 해저/하저(마지막 패로 완성) · 영상개화(깡 하고 뽑은 패로 완성) · 창깡</td></tr><tr><td>2판</td><td>더블 리치(첫 차례 리치) · 치또이쯔(머리 7개) · 삼색동순(만·통·삭 같은 숫자 연속) · 일기통관(한 무늬 1~9) · 찬타(모든 묶음에 1·9·글자패) · 또이또이(몸통이 모두 같은 패 3장) · 산안커(안 부른 같은 패 3장이 3개) · 삼색동각 · 산깡쯔 · 혼노두(1·9·글자패만) · 소삼원(백발중 중 둘은 3장, 하나는 머리)</td></tr><tr><td>3판</td><td>혼일색(한 무늬 + 글자패만) · 준찬타 · 량페코</td></tr><tr><td>6판</td><td>청일색(한 무늬로만)</td></tr><tr><td>역만</td><td>국사무쌍 · 스안커 · 대삼원 · 소사희 · 대사희 · 자일색 · 청노두 · 녹일색 · 구련보등 · 스깡쯔 · 천화 · 지화</td></tr></table><p class="small">부르면(울면) 판이 1 줄어드는 역이 있어요(일기통관 · 삼색동순 · 찬타 · 혼일색 · 청일색 등).</p>'],
@@ -12866,7 +12902,7 @@ async function onlineJoin(preset) {
 /* =========================================================
    화면: 타이틀 · 홈 · 일반 플레이 · 스토리 · 함께하기 · 규칙서 · 설정
    ========================================================= */
-const APP_VER = '1.2.7';
+const APP_VER = '1.2.8';
 const DIFF_KO = ['쉬움', '보통', '어려움'];
 const App = { back: null };
 let DLG = null;
@@ -12889,7 +12925,13 @@ function copyText(t, msg) {
 
 window.onAndroidBack = function () {
   if (DLG) { DLG.next(); return; }
-  if (UI._modal) { UI.closeModal(); return; }
+  const md = UI._modal;
+  if (md) {
+    if (md.back !== undefined) { md.done(md.back); return; } // 창마다 정한 뒤로가기 (결과 창 = 목록, 점수 기록 = 닫기, 가리개 = 나가기)
+    if (md.dismiss !== null) { md.done(md.dismiss); return; }
+    if (CUR && App.back) { App.back(); return; } // 닫을 수 없는 창이 떠 있는 게임 중: 그 위에 나가기 확인
+    return;
+  }
   if (App.back) { App.back(); return; }
   UI.modal({ icon: '1f44b', title: '게임을 종료할까요?', buttons: [{ label: '계속하기', v: false, cls: 'white' }, { label: '종료', v: true, cls: 'pink' }], dismiss: false })
     .then(v => { if (v && window.Android && Android.exit) Android.exit(); });
@@ -12946,8 +12988,11 @@ async function runMatch(gid, players, opts, { title, onBack, right = '' } = {}) 
   finally { if (CUR === m) CUR = null; BGM.stop(); }
 }
 async function leaveConfirm(m, msg = '지금 나가면 이번 판은 무효예요.') {
-  const v = await UI.modal({ icon: '1f6aa', title: '게임에서 나갈까요?', html: `<p>${msg}</p>`, buttons: [{ label: '계속하기', v: false, cls: 'white' }, { label: '나가기', v: true, cls: 'pink' }], dismiss: false });
-  if (v) m.kill();
+  if (leaveConfirm.open) return; leaveConfirm.open = true;
+  let v; try { v = await UI.modal({ icon: '1f6aa', title: '게임에서 나갈까요?', html: `<p>${msg}</p>`, buttons: [{ label: '계속하기', v: false, cls: 'white' }, { label: '나가기', v: true, cls: 'pink' }], dismiss: false, over: true }); } finally { leaveConfirm.open = false; }
+  if (!v) return;
+  m.kill(); UI.closeAll();
+  setTimeout(() => { if (CUR === m) { CUR = null; scrHome(); } }, 1500); // 안전망: 그래도 화면이 안 바뀌면 홈으로
 }
 function rulesModal(gid) {
   const G = GAMES[gid];
@@ -13008,7 +13053,7 @@ async function playFree(gid, cfg) {
   if (net !== 0) Save.stat(gid, net > 0);
   if (net > 0) { Sound.play('win'); UI.confetti(); } else if (net < 0) Sound.play('lose');
   const v = await UI.modal({
-    icon: net > 0 ? '1f3c6' : net >= 0 ? '1f642' : '1f62d', title, cls: 'result', sticky: true,
+    icon: net > 0 ? '1f3c6' : net >= 0 ? '1f642' : '1f62d', title, cls: 'result', sticky: true, back: false,
     html: `${(pp || res.winTeam != null) && res.note ? `<p class="res-note">${res.note}</p>` : ''}${placesList(res, players, 0)}<p class="big-num ${net >= 0 ? 'good' : 'bad'}">${net >= 0 ? '+' : ''}${fmt(net)}</p><p>보유 코인 ${fmt(Save.d.coins)}${pp && cfg.carry > 1 ? ` · 다음 판 ×${cfg.carry}` : ''}</p>`,
     buttons: [{ label: '목록', v: false, cls: 'white' }, { label: '한 판 더!', v: true, cls: 'yellow' }],
   });
