@@ -56,7 +56,8 @@ try:
             for pg in (host, guest):
                 for k in range(3):
                     if pg.query_selector('.modal-wrap .m-btns .btn'): pg.evaluate("document.querySelector('.modal-wrap .m-btns .btn').click()"); time.sleep(.4)
-            R[gid] = {'ended': ok, 'sec': round(time.time() - t0, 1), 'guest_actions': gacts}
+            rnd = host.evaluate("(CUR && CUR.S && CUR.S.round) || 0")
+            R[gid] = {'ended': ok, 'sec': round(time.time() - t0, 1), 'guest_actions': gacts, 'round': rnd, 'errors': (he + ge)[:4]}
             print(gid, R[gid], flush=True)
         R['errors'] = (he + ge)[:8]
         b.close()
