@@ -280,28 +280,34 @@ const BGM = {
 if (typeof document !== 'undefined' && document.addEventListener) document.addEventListener('visibilitychange', () => { if (!BGM.on) return; if (document.hidden) { BGM.hold(); clearTimeout(BGM.holdT); } else BGM.resume(); });
 
 const UI = {
-  _modal: null,
+  _modal: null, _all: new Set(),
   toast(msg, ms = 1700) {
     const t = el('div', 'toast', msg); document.body.appendChild(t);
     requestAnimationFrame(() => t.classList.add('on'));
     setTimeout(() => { t.classList.remove('on'); setTimeout(() => t.remove(), 300); }, TURBO ? 200 : ms);
   },
-  modal({ title = '', icon = '', html = '', buttons = [{ label: '확인', v: true, cls: 'yellow' }], dismiss = null, cls = '', onOpen = null, sticky = false } = {}) {
-    if (this._modal && this._modal.sticky && !sticky) return Promise.resolve(dismiss); // 결과 창은 늦게 눌린 다른 창이 덮어 닫지 못하게
-    if (this._modal) this._modal.done(this._modal.dismiss);
+  /** over: 지금 창을 닫지 않고 그 위에 띄움(나가기 확인 등) · back: 뒤로가기(안드로이드)를 누르면 이 값으로 닫음 */
+  modal({ title = '', icon = '', html = '', buttons = [{ label: '확인', v: true, cls: 'yellow' }], dismiss = null, cls = '', onOpen = null, sticky = false, over = false, back } = {}) {
+    if (!over) {
+      if (this._modal && this._modal.sticky && !sticky) return Promise.resolve(dismiss); // 결과 창은 늦게 눌린 다른 창이 덮어 닫지 못하게
+      if (this._modal) this._modal.done(this._modal.dismiss);
+    }
+    const prev = over ? this._modal : null;
     return new Promise(res => {
       const wrap = el('div', 'modal-wrap');
       wrap.innerHTML = `<div class="modal ${cls}">${icon ? `<div class="m-icon">${img(icon)}</div>` : ''}${title ? `<h2>${title}</h2>` : ''}<div class="m-body">${html}</div><div class="m-btns"></div></div>`;
       const bx = $('.m-btns', wrap);
-      const m = { wrap, dismiss, sticky, done: null };
-      m.done = v => { if (this._modal === m) this._modal = null; wrap.classList.add('out'); setTimeout(() => wrap.remove(), 180); res(v); };
+      const m = { wrap, dismiss, sticky, back, done: null };
+      m.done = v => { if (m.closed) return; m.closed = true; this._all.delete(m); if (this._modal === m) this._modal = prev && !prev.closed ? prev : null; wrap.classList.add('out'); setTimeout(() => wrap.remove(), 180); res(v); };
       buttons.forEach(b => { const e = el('button', 'btn ' + (b.cls || 'white'), b.label); e.onclick = () => { Sound.play('click'); m.done(typeof b.v === 'function' ? b.v(wrap) : b.v); }; bx.appendChild(e); });
       if (dismiss !== null) wrap.addEventListener('click', e => { if (e.target === wrap) m.done(dismiss); });
-      document.body.appendChild(wrap); this._modal = m;
+      document.body.appendChild(wrap); this._modal = m; this._all.add(m);
       if (onOpen) onOpen(wrap);
     });
   },
   closeModal() { if (this._modal && this._modal.dismiss !== null) { this._modal.done(this._modal.dismiss); return true; } return !!this._modal; },
+  /** 열린 창을 모두 닫음 (게임에서 나갈 때: 차례 넘기기 가리개·점수 기록 창 등이 남지 않게) */
+  closeAll() { [...this._all].forEach(m => m.done(m.back !== undefined ? m.back : m.dismiss)); },
   bubble(target, text, ms = 1700) {
     if (!target || !text || target.isConnected === false) return;
     const b = el('div', 'bubble', esc(text)); document.body.appendChild(b);
@@ -364,8 +370,18 @@ class Match {
     this.ui = { me: this.viewSeat, prev: new Map(), local: {}, send: a => this.submit(this.viewSeat, a), submitAs: (seat, a) => this.submit(seat, a), rerender: () => this.render(null), onUi: (n, t) => { if (this.G.onUi) this.G.onUi(n, t, this.ui, this.lastView); } };
     this.timers = [];
   }
-  kill() { if (!this.alive) return; this.alive = false; this.timers.forEach(clearTimeout); const w = this.waiter; this.waiter = null; if (w) { w.timers.forEach(clearTimeout); w.rej(ABORT); } }
-  wait(ms) { return new Promise((res, rej) => { const t = setTimeout(() => this.alive ? res() : rej(ABORT), ms * speedF()); this.timers.push(t); }); }
+  kill() {
+    if (!this.alive) return; this.alive = false; this.timers.forEach(clearTimeout); const w = this.waiter; this.waiter = null; if (w) { w.timers.forEach(clearTimeout); w.rej(ABORT); }
+    if (this.waits) { this.waits.forEach(r => r(ABORT)); this.waits.clear(); } // 연출을 기다리던 중에 나가도 run()이 멈춰 있지 않게
+    if (this.curtainM) this.curtainM.done(null);
+  }
+  wait(ms) {
+    return new Promise((res, rej) => {
+      if (!this.alive) return rej(ABORT);
+      const ws = this.waits || (this.waits = new Set()); ws.add(rej);
+      const t = setTimeout(() => { ws.delete(rej); this.alive ? res() : rej(ABORT); }, ms * speedF()); this.timers.push(t);
+    });
+  }
   promptFor(seat) {
     const pr = this.prompt; if (!pr) return null;
     if (pr.seat === seat || (pr.race && pr.race.seats.includes(seat))) return { type: pr.type, opts: pr.opts || {}, race: !!pr.race };
@@ -390,7 +406,12 @@ class Match {
   setCover(on) { this.covered = on; const t = $('#table'), b = $('#bar'); if (t) t.classList.toggle('covered', on); if (b) b.classList.toggle('covered', on); }
   async curtain(seat) {
     const p = this.players[seat];
-    await UI.modal({ icon: p.av, title: `${esc(p.name)} 차례예요`, html: '<p>다른 사람은 화면을 보지 마세요!<br>기기를 넘겨받았으면 눌러 주세요.</p>', buttons: [{ label: '준비됐어요', v: true, cls: 'yellow' }], cls: 'curtain' });
+    while (this.alive) { // 가리개에서도 나갈 수 있게 (전에는 화면을 다 덮어 뒤로 버튼을 못 눌렀음)
+      const pr = UI.modal({ icon: p.av, title: `${esc(p.name)} 차례예요`, html: '<p>다른 사람은 화면을 보지 마세요!<br>기기를 넘겨받았으면 눌러 주세요.</p>', buttons: [{ label: '나가기', v: 'leave', cls: 'white' }, { label: '준비됐어요', v: true, cls: 'yellow' }], cls: 'curtain', back: 'leave' });
+      this.curtainM = UI._modal; const v = await pr; this.curtainM = null;
+      if (v === 'leave' && this.alive && typeof App !== 'undefined' && App.back) { await App.back(); continue; }
+      return;
+    }
   }
   async run() {
     const G = this.G, S = this.S;

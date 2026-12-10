@@ -66,5 +66,37 @@ if (GAMES.mahjong) {
   for (let t = 0; t < 12; t++) { const S = playHand([t % 3, (t + 1) % 3, 2, 1]); if (!S || !S.over) { good = false; break; } hands += S.handsPlayed; wins += S.wins; }
   ok(good, `AI끼리 동풍전 12번 끝까지 (국 ${hands}, 화료 ${wins}, ${Date.now() - t0}ms)`);
 }
+/* 내 차례에 할 수 있는 것: 구종구패 · 리치 중 안깡 */
+{
+  const X = vm.runInContext('({ mjKyuushuOk, mjKanOpts, mjAct, mjView, mjYaoKinds })', ctx);
+  const G = GAMES.mahjong, P4 = [0, 1, 2, 3].map(i => ({ name: 'P' + i, kind: 'ai', level: 1 }));
+  const S = G.setup(P4, {}); const d = S.dealer, me = S.p[d];
+  const mk = ks => ks.map(k => ({ id: 'x' + Math.random().toString(36).slice(2), k, red: false }));
+  // 선의 첫 차례: 1·9·글자 9종 + 아무거나 → 구종구패 가능
+  me.hand = mk([0, 8, 9, 17, 18, 26, 27, 28, 29, 1, 2, 3, 4, 5]); S.drawn = me.hand[13]; S.phase = 'turn'; S.turn = d;
+  ok(X.mjYaoKinds(me) === 9 && X.mjKyuushuOk(S, d), '구종구패: 9종이면 선언 가능');
+  ok(X.mjView(S, d).kyuushu === true, '구종구패 버튼이 화면 정보에 나옴');
+  const pts0 = S.pts.slice(), hb0 = S.honba, dl0 = S.dealer;
+  const ev = X.mjAct(S, d, { t: 'kyuushu' });
+  ok(ev !== false && S.phase === 'end' && S.hr && S.hr.abort === '구종구패', '구종구패 선언 → 유국');
+  ok(S.pts.join() === pts0.join(), '구종구패: 점수 그대로');
+  G.act(S, d, { t: 'ok' });
+  ok(S.dealer === dl0 && S.honba === hb0 + 1, '구종구패 뒤: 선 그대로 · 본장 +1');
+  // 8종이면 안 됨 · 이미 버렸으면 안 됨
+  const T = G.setup(P4, {}), d2 = T.dealer, q = T.p[d2];
+  q.hand = mk([0, 8, 9, 17, 18, 26, 27, 28, 1, 2, 3, 4, 5, 6]); T.drawn = q.hand[13]; T.phase = 'turn'; T.turn = d2;
+  ok(!X.mjKyuushuOk(T, d2), '구종구패: 8종이면 안 됨');
+  q.hand = mk([0, 8, 9, 17, 18, 26, 27, 28, 29, 1, 2, 3, 4, 5]); T.drawn = q.hand[13]; q.discarded = true;
+  ok(!X.mjKyuushuOk(T, d2), '구종구패: 첫 차례가 지나면 안 됨');
+  // 리치 중 안깡: 뽑은 패로 4장이 되고 대기가 그대로면 가능 → 자동으로 버리지 않음
+  const R = G.setup(P4, {}), d3 = R.dealer, r = R.p[d3];
+  r.hand = mk([0, 0, 0, 10, 11, 12, 20, 21, 22, 23, 24, 25, 26]); r.riichi = true; r.discarded = true;
+  const dr = mk([0])[0]; r.hand.push(dr); R.drawn = dr; R.phase = 'turn'; R.turn = d3; R.noCall = false;
+  const ko = X.mjKanOpts(R, d3);
+  ok(ko.some(o => o.t === 'ankan' && o.k === 0), '리치 중 안깡 가능 (대기 그대로)', ko);
+  ok(G.next(R).auto === undefined, '리치 중 안깡이 되면 자동으로 버리지 않고 기다림');
+  const ev2 = X.mjAct(R, d3, { t: 'ankan', k: 0 });
+  ok(ev2 !== false && r.melds.some(m => m.t === 'kan' && !m.open) && r.riichi, '리치 중 안깡 실행');
+}
 console.log(`mahjong: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -2,7 +2,7 @@
 /* =========================================================
    화면: 타이틀 · 홈 · 일반 플레이 · 스토리 · 함께하기 · 규칙서 · 설정
    ========================================================= */
-const APP_VER = '1.2.7';
+const APP_VER = '1.2.8';
 const DIFF_KO = ['쉬움', '보통', '어려움'];
 const App = { back: null };
 let DLG = null;
@@ -25,7 +25,13 @@ function copyText(t, msg) {
 
 window.onAndroidBack = function () {
   if (DLG) { DLG.next(); return; }
-  if (UI._modal) { UI.closeModal(); return; }
+  const md = UI._modal;
+  if (md) {
+    if (md.back !== undefined) { md.done(md.back); return; } // 창마다 정한 뒤로가기 (결과 창 = 목록, 점수 기록 = 닫기, 가리개 = 나가기)
+    if (md.dismiss !== null) { md.done(md.dismiss); return; }
+    if (CUR && App.back) { App.back(); return; } // 닫을 수 없는 창이 떠 있는 게임 중: 그 위에 나가기 확인
+    return;
+  }
   if (App.back) { App.back(); return; }
   UI.modal({ icon: '1f44b', title: '게임을 종료할까요?', buttons: [{ label: '계속하기', v: false, cls: 'white' }, { label: '종료', v: true, cls: 'pink' }], dismiss: false })
     .then(v => { if (v && window.Android && Android.exit) Android.exit(); });
@@ -82,8 +88,11 @@ async function runMatch(gid, players, opts, { title, onBack, right = '' } = {}) 
   finally { if (CUR === m) CUR = null; BGM.stop(); }
 }
 async function leaveConfirm(m, msg = '지금 나가면 이번 판은 무효예요.') {
-  const v = await UI.modal({ icon: '1f6aa', title: '게임에서 나갈까요?', html: `<p>${msg}</p>`, buttons: [{ label: '계속하기', v: false, cls: 'white' }, { label: '나가기', v: true, cls: 'pink' }], dismiss: false });
-  if (v) m.kill();
+  if (leaveConfirm.open) return; leaveConfirm.open = true;
+  let v; try { v = await UI.modal({ icon: '1f6aa', title: '게임에서 나갈까요?', html: `<p>${msg}</p>`, buttons: [{ label: '계속하기', v: false, cls: 'white' }, { label: '나가기', v: true, cls: 'pink' }], dismiss: false, over: true }); } finally { leaveConfirm.open = false; }
+  if (!v) return;
+  m.kill(); UI.closeAll();
+  setTimeout(() => { if (CUR === m) { CUR = null; scrHome(); } }, 1500); // 안전망: 그래도 화면이 안 바뀌면 홈으로
 }
 function rulesModal(gid) {
   const G = GAMES[gid];
@@ -144,7 +153,7 @@ async function playFree(gid, cfg) {
   if (net !== 0) Save.stat(gid, net > 0);
   if (net > 0) { Sound.play('win'); UI.confetti(); } else if (net < 0) Sound.play('lose');
   const v = await UI.modal({
-    icon: net > 0 ? '1f3c6' : net >= 0 ? '1f642' : '1f62d', title, cls: 'result', sticky: true,
+    icon: net > 0 ? '1f3c6' : net >= 0 ? '1f642' : '1f62d', title, cls: 'result', sticky: true, back: false,
     html: `${(pp || res.winTeam != null) && res.note ? `<p class="res-note">${res.note}</p>` : ''}${placesList(res, players, 0)}<p class="big-num ${net >= 0 ? 'good' : 'bad'}">${net >= 0 ? '+' : ''}${fmt(net)}</p><p>보유 코인 ${fmt(Save.d.coins)}${pp && cfg.carry > 1 ? ` · 다음 판 ×${cfg.carry}` : ''}</p>`,
     buttons: [{ label: '목록', v: false, cls: 'white' }, { label: '한 판 더!', v: true, cls: 'yellow' }],
   });

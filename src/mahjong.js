@@ -23,7 +23,7 @@ GAMES.mahjong = {
     if (S.phase === 'end') return { type: 'end', race: { seats: [0, 1, 2, 3] } };
     if (S.phase === 'call') { const q = S.callQ[0]; return { seat: q.seat, type: 'call', opts: q }; }
     const P = S.p[S.turn];
-    const auto = P.riichi && S.drawn && !mjCanTsumo(S, S.turn) ? 650 : undefined;
+    const auto = P.riichi && S.drawn && !mjCanTsumo(S, S.turn) && !mjKanOpts(S, S.turn).length ? 650 : undefined; // 리치 중이라도 안깡할 수 있으면 직접 고르게
     return { seat: S.turn, type: 'turn', auto, quiet: !S.drawn };
   },
   think(pr) { return pr.type === 'call' ? 500 : 750; },
@@ -154,6 +154,7 @@ function mjAct(S, seat, a) {
   const P = S.p[seat];
   if (a.t === 'tsumo') { if (!mjCanTsumo(S, seat)) return false; mjAgari(S, seat, -1, S.drawn, true, ev); return ev; }
   if (a.t === 'auto') { if (!P.riichi || !S.drawn) return false; return mjDiscard(S, seat, S.drawn, false, ev); }
+  if (a.t === 'kyuushu') { if (!mjKyuushuOk(S, seat)) return false; mjAbort(S, seat, ev); return ev; }
   if (a.t === 'ankan' || a.t === 'kakan') {
     if (!S.drawn || S.kans >= 4 || !S.wall.length) return false;
     const opts = mjKanOpts(S, seat); const o = opts.find(x => x.t === a.t && x.k === a.k); if (!o) return false;
@@ -254,6 +255,17 @@ function mjRyuukyoku(S) {
   S.renchan = ten[S.dealer]; S.drawRound = true;
   S.phase = 'end'; S.callQ = [];
 }
+/** 구종구패: 첫 차례(그 전에 아무도 치·퐁·깡을 안 했을 때)에 1·9·글자패가 9종류 이상이면 패를 보여 주고 유국을 선언할 수 있음 */
+function mjYaoKinds(P) { return new Set(P.hand.filter(t => mjYao(t.k)).map(t => t.k)).size; }
+function mjKyuushuOk(S, i) {
+  const P = S.p[i];
+  return S.phase === 'turn' && S.turn === i && S.noCall && !P.discarded && !!S.drawn && !P.melds.length && mjYaoKinds(P) >= 9;
+}
+function mjAbort(S, seat, ev) {
+  S.hr = { kind: 'draw', abort: '구종구패', who: seat, ten: [false, false, false, false], deltas: [0, 0, 0, 0], hands: S.p.map((Q, i) => i === seat ? Q.hand.slice().sort(mjSort) : null) };
+  S.renchan = true; S.drawRound = true; S.phase = 'end'; S.callQ = []; // 선은 그대로, 본장 +1
+  ev.push({ t: 'say', s: seat, x: '구종구패!' }, { t: 'banner', x: '구종구패 · 유국' });
+}
 function mjNextHand(S) {
   S.handsPlayed++;
   const draw = S.hr && S.hr.kind === 'draw';
@@ -324,7 +336,8 @@ function mjAi(S, me, pr, lv) {
   }
   // 내 차례
   if (S.drawn && mjCanTsumo(S, me)) return { t: 'tsumo' };
-  if (P.riichi) return S.drawn ? { t: 'auto' } : { t: 'discard', id: P.hand[P.hand.length - 1].id };
+  if (P.riichi) { const rk = S.drawn && lv >= 1 && mjKanOpts(S, me).find(o => o.t === 'ankan'); if (rk) return { t: 'ankan', k: rk.k }; return S.drawn ? { t: 'auto' } : { t: 'discard', id: P.hand[P.hand.length - 1].id }; }
+  if (mjKyuushuOk(S, me) && mjYaoKinds(P) < (lv >= 1 ? 11 : 10)) return { t: 'kyuushu' };
   if (lv >= 1) { const ko = mjKanOpts(S, me).find(o => o.t === 'ankan'); if (ko) { const c = mjCounts(P.hand.map(t => t.k)); c[ko.k] = 0; const shK = mjShanten(c, P.melds.length + 1); c[ko.k] = 4; const shN = Math.min(...mjEvalDiscards(S, me, false).map(r => r.sh)); if (shK <= shN) return { t: 'ankan', k: ko.k }; } }
   const ev = mjEvalDiscards(S, me, lv >= 1).filter(r => !(S.kuikae && S.kuikae.ks.includes(r.k)));
   const doras = new Set(S.dead.slice(0, S.doraN).map(t => mjDoraOf(t.k)));
@@ -378,7 +391,7 @@ function mjView(S, me) {
     dora: S.dead.slice(0, S.doraN).map(t => ({ k: t.k, red: t.red })), seatWind: [0, 1, 2, 3].map(i => mjSeatWind(S, i)),
     hand: P.hand.slice().sort(mjSort), drawnId: my && S.drawn ? S.drawn.id : null,
     p: S.p.map(Q => ({ n: Q.hand.length, melds: Q.melds.map(m => ({ t: m.t, k: m.k, open: m.open, tiles: m.tiles.map(t => ({ k: t.k, red: t.red, id: t.id })), from: m.from, called: m.called, added: m.added })), disc: Q.disc.slice(), riichi: Q.riichi })),
-    canTsumo: !!ct, riichiOpts: my ? mjRiichiOpts(S, me) : [], kanOpts: my ? mjKanOpts(S, me) : [], kuikae: my && S.kuikae ? S.kuikae.ks : [],
+    canTsumo: !!ct, riichiOpts: my ? mjRiichiOpts(S, me) : [], kanOpts: my ? mjKanOpts(S, me) : [], kyuushu: my && mjKyuushuOk(S, me), kuikae: my && S.kuikae ? S.kuikae.ks : [],
     call: S.phase === 'call' && S.callQ[0] && S.callQ[0].seat === me ? S.callQ[0] : null, last: S.last ? { seat: S.last.seat, k: S.last.tile.k, red: S.last.tile.red } : null,
     waits: P.hand.length % 3 === 1 && mjShanten(mjCounts(P.hand.map(t => t.k)), P.melds.length) === 0 ? mjWaits(mjCounts(P.hand.map(t => t.k)), P.melds.length) : [],
     furiten: mjFuriten(S, me), hr: S.hr, endsGame: S.phase === 'end' && ((!S.renchan && S.round >= S.lastR) || S.pts.some(p => p < 0)), lastR: S.lastR,
@@ -547,19 +560,20 @@ function mjRender(V, ui) {
     acts += A('스킵', { t: 'pass' }, 's', { hint: rec && rec.t === 'pass' });
     note = `${MT(V.last)} ${esc(V.P[V.last.seat].name)}의 버림패`;
   } else if (live && myTurn) {
+    V.kanOpts.forEach(o => { acts += A(`깡 <span class="mini">${MT({ k: o.k })}</span>`, { t: o.t, k: o.k }, 'g', { hint: rec && (rec.t === 'ankan' || rec.t === 'kakan') && rec.k === o.k }); }); // 같은 패 4장(안깡) · 퐁 + 1장(가깡) — 리치 중에도 대기가 안 바뀌면 안깡
+    if (V.kyuushu) acts += A('구종구패<small>유국</small>', { t: 'kyuushu' }, 's', { hint: rec && rec.t === 'kyuushu' });
     if (!P.riichi) {
-      V.kanOpts.forEach(o => { acts += A(`깡 <span class="mini">${MT({ k: o.k })}</span>`, { t: o.t, k: o.k }, 'g'); });
       if (V.riichiOpts.length) acts += A(riichiMode ? '리치 취소' : '리치', null, riichiMode ? 's' : 'o', { ui: 'riichi', hint: rec && rec.riichi });
     }
     if (V.canTsumo) acts += A('쯔모', { t: 'tsumo' }, 'r', { hint: rec && rec.t === 'tsumo' });
-    note = P.riichi ? '리치 중 · 뽑은 패를 자동으로 버려요' : riichiMode ? '<b>리치</b>: 빛나는 패 중 하나를 버려요' : '버릴 패를 <b>두 번</b> 누르세요';
+    note = V.kyuushu ? '<b>1·9·글자패가 9종류 이상</b>! 원하면 <b>구종구패</b>로 이번 판을 무르고 다시 해요' : P.riichi && V.kanOpts.length ? '리치 중 · <b>깡</b>을 하거나 뽑은 패를 두 번 눌러 버려요' : P.riichi ? '리치 중 · 뽑은 패를 자동으로 버려요' : riichiMode ? '<b>리치</b>: 빛나는 패 중 하나를 버려요' : '버릴 패를 <b>두 번</b> 누르세요';
   } else if (live) note = waitMsg(V);
   const actBox = `<div class="mjs-side" style="bottom:${px(G.handH + 4)}">${acts ? `<div class="mjs-acts">${acts}</div>` : ''}${note ? `<div class="mjs-note">${note}</div>` : ''}${waits}</div>`;
   // 기계 신 · 한 국 결과
   let dx = '';
   if (V.dxm && live) {
     const d = V.dxm; let h = d.next && d.next.length ? `다음에 뽑을 패 ${d.next.map(k => MT({ k })).join('')}<br>` : '';
-    h += rec ? (rec.t === 'tsumo' ? '<b>쯔모!</b>' : rec.t === 'discard' ? `빛나는 패를 버리세요${rec.riichi ? ' (<b>리치</b>)' : ''}` : rec.t === 'ron' ? '<b>론!</b>' : rec.t === 'pass' ? '<b>스킵</b>이 좋아요' : `<b>${{ pon: '퐁', chi: '치', kan: '깡' }[rec.t] || ''}</b>이 좋아요`) : '';
+    h += rec ? (rec.t === 'tsumo' ? '<b>쯔모!</b>' : rec.t === 'discard' ? `빛나는 패를 버리세요${rec.riichi ? ' (<b>리치</b>)' : ''}` : rec.t === 'ron' ? '<b>론!</b>' : rec.t === 'pass' ? '<b>스킵</b>이 좋아요' : rec.t === 'kyuushu' ? '<b>구종구패</b>로 무르는 게 좋아요' : `<b>${{ pon: '퐁', chi: '치', kan: '깡', ankan: '깡', kakan: '깡' }[rec.t] || ''}</b>이 좋아요`) : '';
     if (d.danger && d.danger.length) h += '<br><small>빨간 테두리 = 상대가 기다리는 패</small>';
     dx = `<div class="mjs-dxm">${dxmBox(d, h)}</div>`;
   }
@@ -583,7 +597,8 @@ function mjResultHTML(V) {
       <div class="mj-rdora">도라 표시 ${h.dora.map(k => MT({ k }, { cls: 'xs' })).join('')}${h.ura && h.ura.length ? ` · 뒷도라 표시 ${h.ura.map(k => MT({ k }, { cls: 'xs' })).join('')}` : ''}</div>
       <div class="mj-ry">${r.yaku.map(y => `<span>${MJ_YAKU_NAME[y[0]] || y[0]} <b>${r.ym ? '역만' : y[1] + '판'}</b></span>`).join('')}</div>
       <div class="mj-rs">${r.ym ? '' : `${r.han}판 ${r.fu}부 `}${r.limit ? `<b>${r.limit}</b> ` : ''}${r.pay.ron ? r.pay.ron.toLocaleString() + '점' : r.pay.all ? `${r.pay.all.toLocaleString()} 올` : `${r.pay.ko.toLocaleString()} / ${r.pay.oya.toLocaleString()}`}</div>`;
-  } else body = `<div class="mj-rh"><b>유국</b> · 텐파이: ${h.ten.map((t, i) => t ? esc(V.P[i].name) : '').filter(Boolean).join(', ') || '없음'}</div>${h.hands.map((x, i) => x ? `<div class="mj-rt"><small>${esc(V.P[i].name)}</small>${x.map(t => MT(t, { cls: 'xs' })).join('')}</div>` : '').join('')}`;
+  } else if (h.abort) body = `<div class="mj-rh">${img(V.P[h.who].av)}<b>유국 · ${h.abort}</b> <small>${esc(V.P[h.who].name)}: 1·9·글자패 9종류 이상</small></div><div class="mj-rt">${h.hands[h.who].map(t => MT(t, { cls: 'sm' + (mjYao(t.k) ? ' last' : '') })).join('')}</div><p class="small">점수는 그대로, 선은 한 번 더 (본장 +1)</p>`;
+  else body = `<div class="mj-rh"><b>유국</b> · 텐파이: ${h.ten.map((t, i) => t ? esc(V.P[i].name) : '').filter(Boolean).join(', ') || '없음'}</div>${h.hands.map((x, i) => x ? `<div class="mj-rt"><small>${esc(V.P[i].name)}</small>${x.map(t => MT(t, { cls: 'xs' })).join('')}</div>` : '').join('')}`;
   const d = `<div class="mj-rd">${h.deltas.map((v, i) => `<span class="${v > 0 ? 'up' : v < 0 ? 'dn' : ''}">${esc(V.P[i].name)} ${v > 0 ? '+' : ''}${v.toLocaleString()}</span>`).join('')}</div>`;
   return `<div class="mj-res">${body}${d}</div>`;
 }

@@ -277,7 +277,7 @@ function yScoreSheet(V, ui, pre) {
   let sel = open.includes(pre) ? pre : null;
   const cell = c => { const pv = yScore(V.dice, c); return `<button class="ysc-b${pv ? '' : ' zero'}${c === sel ? ' on' : ''}${c === rec ? ' rec' : ''}" data-c="${c}"><span>${Y_UP.includes(c) ? dieSvg(+c[1], 'yd') : ''}${Y_NAME[c]}</span><b>${pv}</b></button>`; };
   const html = `<div class="ysc-dice">${V.dice.map(v => dieSvg(v, 'yd')).join('')}</div><div class="ysc-grid">${open.map(cell).join('')}</div><button class="btn yellow big ysc-ok" disabled><span>칸을 골라요</span></button>`;
-  UI.modal({ title: '점수 기록', html, cls: 'ysc', dismiss: null, buttons: [{ label: '닫기', v: null, cls: 'white' }], onOpen: w => {
+  UI.modal({ title: '점수 기록', html, cls: 'ysc', dismiss: null, back: null, buttons: [{ label: '닫기', v: null, cls: 'white' }], onOpen: w => {
     const ok = w.querySelector('.ysc-ok'), mine = UI._modal; let sent = false; // 이 창만 닫음 (두 번 눌러도 다른 창·결과 창을 닫지 않게)
     const upd = () => { w.querySelectorAll('.ysc-b').forEach(b => b.classList.toggle('on', b.dataset.c === sel)); ok.disabled = !sel; ok.innerHTML = sel ? `<span>${Y_NAME[sel]}에 <b>${yScore(V.dice, sel)}점</b> 기록</span>` : '<span>칸을 골라요</span>'; };
     w.querySelector('.ysc-grid').addEventListener('click', e => { const b = e.target.closest('.ysc-b'); if (!b) return; Sound.play('click'); sel = b.dataset.c; upd(); });
