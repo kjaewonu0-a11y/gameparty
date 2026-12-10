@@ -26,6 +26,9 @@ lib = '/*! three.js r187 (MIT, three.js authors) · cannon-es 0.20.0 (MIT, canno
 # 1) 이모지 수집 (우리 소스에서만)
 names = set(os.listdir(EMO))
 codes = set(re.findall(r"'([0-9a-f]{4,5}(?:-[0-9a-f]{4,5})*)'", js)) | set(EXTRA)
+# 소스가 직접 넣는 그림(예: 세계 일주 2의 Twemoji 국기 `Object.assign(IMG, {...})`)은 다시 넣지 않음
+for m in re.finditer(r'Object\.assign\(IMG, (\{.*?\})\);', js, re.S):
+    codes -= set(json.loads(m.group(1)))
 img, missing = {}, []
 for c in sorted(codes):
     cands = [c + '.webp', c.replace('-fe0f', '') + '.webp', c + '-fe0f.webp']

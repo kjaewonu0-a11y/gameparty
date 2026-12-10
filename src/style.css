@@ -1433,3 +1433,19 @@ body.fx-shake #app { animation: fxShake .45s linear; }
   .screen.game.g-board2team .bar { padding-top: 44px; }
 }
 
+
+/* =========================================================
+   v1.2.7 마작: 패 아래 한글 이름표 (한자를 몰라도 읽기) — 색: 만 빨강 · 통 파랑 · 삭 초록 · 바람 남색 · 백 회색 · 발 초록 · 중 빨강
+   ========================================================= */
+.mt::after { position: absolute; left: 50%; bottom: calc(var(--w) * -.05); transform: translateX(-50%); z-index: 1; pointer-events: none;
+  font-family: 'Jua', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif; font-weight: normal; font-style: normal; font-size: max(8px, calc(var(--w) * .3)); line-height: 1.15;
+  color: #fff; padding: 0 .3em; border-radius: .55em; white-space: nowrap; box-shadow: 0 0 0 1px rgba(255, 255, 255, .85), 0 1px 2px rgba(0, 0, 0, .35); }
+.mt.side::after { bottom: auto; top: 50%; transform: translate(-50%, -50%) rotate(-90deg); } /* 옆으로 눕힌 패: 이름표는 바로 서게 */
+html:not(.mj-noko) .mjs-ps .w, html:not(.mj-noko) .mjs-av .oya, html:not(.mj-noko) .mjs-pc b { font-family: inherit; font-weight: normal; }
+.mjs-ko { display: block; width: 100%; margin-top: 4px; padding: 2px 6px; border: 1px solid #c49a4a; border-radius: 8px; background: rgba(255, 255, 255, .06); color: #f6d38c; font: inherit; font-size: 11px; cursor: pointer; }
+.mjs-ko.on { background: #f6d38c; color: #1c2232; }
+/* 상대 쪽 버림패·운 패의 이름표도 화면 기준으로 바로 서게 (탁자 틀이 돌아간 만큼 되돌림) */
+.mjs-f.r1 .mt::after { transform: translateX(-50%) rotate(90deg); } .mjs-f.r1 .mt.side::after { transform: translate(-50%, -50%); }
+.mjs-f.r2 .mt::after { transform: translateX(-50%) rotate(180deg); } .mjs-f.r2 .mt.side::after { transform: translate(-50%, -50%) rotate(90deg); }
+.mjs-f.r3 .mt::after { transform: translateX(-50%) rotate(-90deg); } .mjs-f.r3 .mt.side::after { transform: translate(-50%, -50%) rotate(180deg); }
+.rb-mj { gap: 3px; } .rb-mj .mt::after { font-size: 8px; padding: 0 .2em; }

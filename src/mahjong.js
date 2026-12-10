@@ -425,8 +425,14 @@ if (typeof document !== 'undefined' && document.head && document.createElement) 
     css.push('.mt{background-color:transparent;box-shadow:0 calc(var(--w) * .05) calc(var(--w) * .1) rgba(0,0,0,.35)} .mt.bk.img{background-color:transparent;box-shadow:0 calc(var(--w) * .05) calc(var(--w) * .1) rgba(0,0,0,.35)}');
     document.documentElement.classList.add('mj-img');
   } else { for (let k = 0; k < 34; k++) css.push(rule('k' + k, mjTileSvg(k, false))); [4, 13, 22].forEach(k => css.push(rule('k' + k + 'r', mjTileSvg(k, true)))); }
+  // 패 아래 한글 이름표: 1만·5통·9삭·동·남·서·북·백·발·중 (설정·게임 안 '한글' 버튼으로 끄고 켬)
+  const KO_COL = ['#d62839', '#1d6fb8', '#1f8a4c'], HON_COL = ['#3a3f5c', '#3a3f5c', '#3a3f5c', '#3a3f5c', '#6c757d', '#1f8a4c', '#d62839'];
+  for (let k = 0; k < 34; k++) css.push(`html:not(.mj-noko) .mt.k${k}::after,html:not(.mj-noko) .mt.k${k}r::after{content:"${mjName(k)}";background:${k < 27 ? KO_COL[mjSuit(k)] : HON_COL[k - 27]}}`);
   st.textContent = css.join('\n'); document.head.appendChild(st);
 }
+/** 한글 이름표 켜기/끄기 (기본 켬) */
+const mjKoOn = () => !(typeof Save !== 'undefined' && Save.d && Save.d.mjKo === false);
+function mjKoApply() { if (typeof document !== 'undefined' && document.documentElement) document.documentElement.classList.toggle('mj-noko', !mjKoOn()); }
 const MT = (t, o = {}) => {
   if (!t) return `<i class="mt bk${typeof MJ_IMG !== 'undefined' && MJ_IMG.back ? ' img' : ''} ${o.cls || ''}"></i>`;
   const cls = `mt k${t.k}${t.red ? 'r' : ''}${o.cls ? ' ' + o.cls : ''}`;
@@ -437,7 +443,8 @@ const mjDiscHTML = (d, last) => d.map((x, i) => MT(x, { cls: `${x.riichi ? 'side
 
 /* ---------- 화면: 입체 탁자 (가운데 점수판 · 네 방향 버림패 · 상대 손패 뒷면 · 아래 큰 손패) ---------- */
 let MJ_GEO = null; // 마지막으로 잰 탁자 크기 (다시 그릴 때 깜빡이지 않게 HTML에 바로 넣음)
-const MJ_KANJI = ['東', '南', '西', '北'];
+const MJ_KANJI_H = ['東', '南', '西', '北'], MJ_KANJI_K = ['동', '남', '서', '북'];
+let MJ_KANJI = MJ_KANJI_H;
 function mjGeo(W, H) {
   W = Math.max(240, W); H = Math.max(220, H);
   const land = W > H * 1.15;
@@ -471,6 +478,7 @@ function mjPondHTML(d, isLast) {
   return rows.filter(r => r.length).map(r => `<div class="mjs-row">${r.map(x => MT(x, { cls: `${x.riichi ? 'side' : ''}${x.id === lastId ? ' last' : ''}${x.tg ? ' tg' : ''}`, keep: x.id === lastId ? 'mjl' + x.id : null })).join('')}</div>`).join('');
 }
 function mjRender(V, ui) {
+  mjKoApply(); const ko = mjKoOn(); MJ_KANJI = ko ? MJ_KANJI_K : MJ_KANJI_H;
   const me = V.me, L = ui.local, pr = V.prompt, myTurn = pr && pr.type === 'turn' && V.turn === me, rec = V.dxm && V.dxm.rec;
   const G = MJ_GEO || mjGeo(innerWidth, innerHeight - 60), dt = G.dt, C = dt * 6.4, B = G.B;
   const px = v => v.toFixed(1) + 'px';
@@ -480,10 +488,10 @@ function mjRender(V, ui) {
   // 가운데 점수판: 자리마다 바람 · 점수 (그 사람 쪽을 보게 돌려 놓음)
   const sides = [0, 1, 2, 3].map(i => {
     const r = rel(i), on = live && V.turn === i;
-    return `<div class="mjs-ps${on ? ' on' : ''}" style="transform:translate(-50%,-50%) rotate(${ROT[r]}deg) translateY(${px(C / 2 - dt * .55)})"><span class="w${i === V.dealer ? ' oya' : ''}">${MJ_KANJI[V.seatWind[i] - 27]}</span><b>${V.pts[i]}</b></div>`;
+    return `<div class="mjs-ps${on ? ' on' : ''}" style="transform:translate(-50%,-50%) rotate(${ROT[r]}deg) translateY(${px(C / 2 - dt * .55)})"><span class="w${i === V.dealer ? ' oya' : ''}"${ko && ROT[r] ? ` style="transform:rotate(${-ROT[r]}deg)"` : ''}>${MJ_KANJI[V.seatWind[i] - 27]}</span><b>${V.pts[i]}</b></div>`;
   }).join('');
   const panel = `<div class="mjs-pan" style="left:${px(B / 2 - C / 2)};top:${px(B / 2 - C / 2)};width:${px(C)};height:${px(C)}">${sides}
-    <div class="mjs-pc"><b>${MJ_KANJI[0]}${V.round + 1}局</b><span>남은 패 <em>${V.wallN}</em></span>${V.honba || V.sticks ? `<small>${V.honba ? `${V.honba}본장` : ''}${V.sticks ? ` · 공탁 ${V.sticks}` : ''}</small>` : ''}</div></div>`;
+    <div class="mjs-pc"><b>${MJ_KANJI[0]}${V.round + 1}${ko ? '국' : '局'}</b><span>남은 패 <em>${V.wallN}</em></span>${V.honba || V.sticks ? `<small>${V.honba ? `${V.honba}본장` : ''}${V.sticks ? ` · 공탁 ${V.sticks}` : ''}</small>` : ''}</div></div>`;
   // 네 방향 (탁자 가운데를 기준으로 돌림): 버림패 · 리치봉 · (상대) 손패 뒷면과 운 패
   const frames = [0, 1, 2, 3].map(i => {
     const r = rel(i), P = V.p[i];
@@ -514,11 +522,11 @@ function mjRender(V, ui) {
     const r = rel(i), p = avPos(r), P = V.p[i], Pl = V.P[i];
     const tag = Pl.kind === 'ai' || Pl.drop ? 'AI' : Pl.kind === 'remote' ? '온라인' : '';
     const w = V.dxm && V.dxm.waits && V.dxm.waits[i] && V.dxm.waits[i].length ? `<span class="mjs-xw">${V.dxm.waits[i].map(k => MT({ k })).join('')}</span>` : '';
-    return `<div class="mjs-av r${r}${live && V.turn === i ? ' cur' : ''}${P.riichi ? ' rch' : ''}" data-seat="${i}" style="left:${px(p.x)};top:${px(p.y)};--av:${px(avSz)}"><span class="pic">${img(Pl.av)}${i === V.dealer ? '<i class="oya">親</i>' : ''}</span><span class="nm">${esc(Pl.name)}${tag && i !== me ? `<small>${tag}</small>` : ''}</span>${P.riichi ? '<span class="rc">리치</span>' : ''}${w}</div>`;
+    return `<div class="mjs-av r${r}${live && V.turn === i ? ' cur' : ''}${P.riichi ? ' rch' : ''}" data-seat="${i}" style="left:${px(p.x)};top:${px(p.y)};--av:${px(avSz)}"><span class="pic">${img(Pl.av)}${i === V.dealer ? `<i class="oya">${ko ? '선' : '親'}</i>` : ''}</span><span class="nm">${esc(Pl.name)}${tag && i !== me ? `<small>${tag}</small>` : ''}</span>${P.riichi ? '<span class="rc">리치</span>' : ''}${w}</div>`;
   }).join('');
   // 왼쪽 위: 도라 표시패 · 본장 · 공탁
   const doraSlots = [0, 1, 2, 3, 4].map(j => V.dora[j] ? MT(V.dora[j]) : MT(null)).join('');
-  const hud = `<div class="mjs-hud"><div class="mjs-dora">${doraSlots}</div><div class="mjs-sticks"><span><i class="mjs-hb"></i>× ${V.honba}</span><span><i class="mjs-rb"></i>× ${V.sticks}</span></div><div class="mjs-mode">4인 동풍전</div></div>`;
+  const hud = `<div class="mjs-hud"><div class="mjs-dora">${doraSlots}</div><div class="mjs-sticks"><span><i class="mjs-hb"></i>× ${V.honba}</span><span><i class="mjs-rb"></i>× ${V.sticks}</span></div><div class="mjs-mode">4인 동풍전</div><button class="mjs-ko${ko ? ' on' : ''}" data-ui="ko">한글 ${ko ? '켬' : '끔'}</button></div>`;
   // 내 손패 (평면, 크게)
   const P = V.p[me], riichiMode = myTurn && L.mjRiichi && V.riichiOpts.length;
   const sel = myTurn ? L.mjSel : null;
@@ -591,6 +599,7 @@ GAMES.mahjong.afterRender = function (V, ui) {
 GAMES.mahjong.onUi = function (n, t, ui, V) {
   const L = ui.local;
   if (n === 'riichi') { L.mjRiichi = !L.mjRiichi; L.mjSel = null; Sound.play('click'); ui.rerender(); return; }
+  if (n === 'ko') { Save.d.mjKo = !mjKoOn(); Save.save(); Sound.play('click'); UI.toast(Save.d.mjKo ? '패 아래 한글 이름을 보여 줘요' : '한글 이름을 껐어요 (한자 그대로)'); ui.rerender(); return; }
   if (n.startsWith('mt:')) {
     const id = n.slice(3);
     if (L.mjSel === id) { L.mjSel = null; Sound.play('card'); const r = !!L.mjRiichi; L.mjRiichi = false; ui.send({ t: 'discard', id, riichi: r }); return; }

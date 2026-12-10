@@ -3,7 +3,7 @@ python3 tests/online_test.py [게임id,...]"""
 import subprocess, time, json, sys, os
 from playwright.sync_api import sync_playwright
 PORT = 18884
-GAMES = sys.argv[1].split(',') if len(sys.argv) > 1 else ['matgo', 'yut', 'yacht', 'board', 'boardteam', 'rummy', 'mahjong', 'gostop', 'yutteam']
+GAMES = sys.argv[1].split(',') if len(sys.argv) > 1 else ['matgo', 'yut', 'yacht', 'board', 'boardteam', 'board2', 'board2team', 'rummy', 'mahjong', 'gostop', 'yutteam']
 URL = f'file:///home/claude/gp/dist/test.html?turbo&broker=ws://127.0.0.1:{PORT}'
 BOT = """() => { clearInterval(window.__bot); window.__bot = setInterval(() => {
   const ysc = document.querySelector('.modal.ysc'); if (ysc) { const b = ysc.querySelector('.ysc-b'); b && b.click(); setTimeout(() => ysc.querySelector('.ysc-ok') && ysc.querySelector('.ysc-ok').click(), 30); return; }
@@ -38,13 +38,14 @@ try:
             # 방장 화면에서 게임 고르고 AI 수 맞추기
             host.wait_for_selector('#lb-games', timeout=20000)
             host.evaluate(f"document.querySelector('#lb-games [data-g={gid}]').click()")
-            need = {'mahjong': 2, 'gostop': 1, 'yutteam': 2, 'boardteam': 2}.get(gid, 0)
+            need = {'mahjong': 2, 'gostop': 1, 'yutteam': 2, 'boardteam': 2, 'board2team': 2}.get(gid, 0)
             for k in range(4): host.evaluate("document.querySelector('[data-ai=\"-\"]').click()")
             for k in range(need): host.evaluate("document.querySelector('[data-ai=\"+\"]').click()")
             host.evaluate("document.querySelector('#lb-start').click()"); time.sleep(1)
             host.evaluate(BOT); guest.evaluate(BOT)
             t0 = time.time(); seen = 0
-            while time.time() - t0 < float(os.environ.get('LIM', 150)):
+            lim = float(os.environ.get('LIM', 150)) * (5 if gid.startswith('board') else 1)  # 세계 일주(공식 규칙)는 판이 길어요
+            while time.time() - t0 < lim:
                 time.sleep(.8)
                 if host.query_selector('.modal-wrap .places') or host.query_selector('#lb-games'): break
             ok = bool(host.query_selector('.modal-wrap .places')) or bool(host.query_selector('#lb-games'))

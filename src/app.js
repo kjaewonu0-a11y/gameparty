@@ -2,7 +2,7 @@
 /* =========================================================
    화면: 타이틀 · 홈 · 일반 플레이 · 스토리 · 함께하기 · 규칙서 · 설정
    ========================================================= */
-const APP_VER = '1.2.6';
+const APP_VER = '1.2.7';
 const DIFF_KO = ['쉬움', '보통', '어려움'];
 const App = { back: null };
 let DLG = null;
@@ -226,6 +226,7 @@ function scrSettings() {
       <div class="field"><label>배경음악 <small>(야추)</small></label>${seg('bgm', ['켜기', '끄기'], d.bgm !== false ? 0 : 1)}</div>
       ${window.Android ? '' : `<div class="field"><label>야추 음악 <small>(내 파일은 이 기기에만 저장돼요)</small></label>${seg('bgmsrc', ['기본 곡', '내 파일'], d.bgmMine ? 1 : 0)}<div class="data-row"><button class="btn white sm" id="bgm-pick">음악 파일 고르기</button><span id="bgm-name" class="small"></span></div><input type="file" id="bgm-file" accept="audio/*" hidden></div>`}
       <div class="field"><label>흔들어서 굴리기 <small>(동작 센서)</small></label>${seg('shake', ['켜기', '끄기'], d.shake ? 0 : 1)}</div>
+      <div class="field"><label>마작 패 한글 이름 <small>(1만·5통·동·중… 한자를 몰라도 OK)</small></label>${seg('mjko', ['보이기', '숨기기'], d.mjKo === false ? 1 : 0)}</div>
       <div class="field data"><label>데이터 <small>(다른 기기로 옮기기)</small></label><div class="data-row">
         <button class="btn blue sm" id="bk-out">백업 코드 만들기</button><button class="btn green sm" id="bk-in">백업 코드 넣기</button><button class="btn white sm" id="reset">초기화</button></div></div>
     </div>
@@ -236,7 +237,7 @@ function scrSettings() {
     else if (was && !dxmOn()) UI.toast('기계 신이 떠났다…');
   });
   $$('.avpick button').forEach(b => b.onclick = () => { d.av = b.dataset.av; Save.save(); $$('.avpick button').forEach(x => x.classList.toggle('on', x === b)); Sound.play('pop'); });
-  bindSeg($('.settings'), (k, i) => { if (k === 'diff') d.diff = i; if (k === 'speed') d.speed = i ? 2 : 1; if (k === 'sound') d.sound = i === 0; if (k === 'bgm') { d.bgm = i === 0; if (!d.bgm) BGM.stop(); } if (k === 'bgmsrc') { d.bgmMine = i === 1; const bn = $('#bgm-name'); if (d.bgmMine && !(bn && bn.dataset.has)) $('#bgm-pick').click(); } if (k === 'shake') { d.shake = i === 0; if (d.shake && typeof Dice3D !== 'undefined') Dice3D.askPerm(false); } Save.save(); });
+  bindSeg($('.settings'), (k, i) => { if (k === 'mjko') { d.mjKo = i === 0; if (typeof mjKoApply === 'function') mjKoApply(); } if (k === 'diff') d.diff = i; if (k === 'speed') d.speed = i ? 2 : 1; if (k === 'sound') d.sound = i === 0; if (k === 'bgm') { d.bgm = i === 0; if (!d.bgm) BGM.stop(); } if (k === 'bgmsrc') { d.bgmMine = i === 1; const bn = $('#bgm-name'); if (d.bgmMine && !(bn && bn.dataset.has)) $('#bgm-pick').click(); } if (k === 'shake') { d.shake = i === 0; if (d.shake && typeof Dice3D !== 'undefined') Dice3D.askPerm(false); } Save.save(); });
   const bn = $('#bgm-name'), bf = $('#bgm-file');
   if (bn) BGM.idb('get', 'bgm').then(r => { if (r && r.name) { bn.textContent = r.name; bn.dataset.has = '1'; } else bn.textContent = '고른 파일 없음'; }).catch(() => { bn.textContent = ''; });
   if (bf) {
@@ -339,6 +340,7 @@ function scrRules(gid = 'yacht') {
 /* ---------- 시작 ---------- */
 function boot() {
   Save.load();
+  if (typeof mjKoApply === 'function') mjKoApply(); // 마작 패 한글 이름표 (설정)
   bindTableClicks();
   document.addEventListener('visibilitychange', () => { if (document.hidden && Sound.ctx) Sound.ctx.suspend(); else if (!document.hidden) Sound.init(); });
   document.addEventListener('contextmenu', e => { if (e.target.closest('.btn, img, canvas')) e.preventDefault(); });
@@ -349,4 +351,3 @@ function boot() {
 }
 registerSW();
 window.addEventListener('DOMContentLoaded', boot);
-

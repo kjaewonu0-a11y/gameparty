@@ -4,8 +4,8 @@ const store = {};
 const ctx = { console, setTimeout, clearTimeout, crypto: globalThis.crypto, URLSearchParams, window: {}, location: { search: '?turbo' }, IMG: {}, localStorage: { getItem: k => store[k] ?? null, setItem: (k, v) => store[k] = v }, document: { addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }, body: { appendChild() {} } }, navigator: {} };
 vm.createContext(ctx);
 for (const f of ['engine.js', 'hwatu.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'src', f), 'utf8'), ctx, { filename: f });
-vm.runInContext('Save.load(); this.X = { GAMES, RNG, hwNewDeck, hwScore, hwPiCount, hwDxm, hwAi };', ctx);
-const { GAMES, RNG, hwNewDeck, hwScore, hwPiCount } = ctx.X;
+vm.runInContext('Save.load(); this.X = { GAMES, RNG, hwNewDeck, hwScore, hwPiCount, hwDxm, hwAi, hwBonusCards };', ctx);
+const { GAMES, RNG, hwNewDeck, hwScore, hwPiCount, hwBonusCards } = ctx.X;
 let pass = 0, fail = 0; const ok = (c, m) => { if (c) pass++; else { fail++; console.log('FAIL:', m); } };
 
 /* 1. 패 구성 */
@@ -43,7 +43,7 @@ function play(id, lvs, { dxm = -1, check = true } = {}) {
     if (pr.seat === dxm) { const d = G.dxm(St, pr.seat, pr); if (d && d.rec) a = d.rec.pick ? { t: 'pick', id: d.rec.pick } : d.rec; }
     if (!a) a = G.ai(St, pr.seat, pr, lvs[pr.seat]);
     if (G.act(St, pr.seat, a, pr) === false) throw new Error('invalid ' + JSON.stringify(a) + ' phase ' + St.phase);
-    if (check) { const tot = St.deck.length + St.floor.length + St.hands.reduce((x, h) => x + h.filter(c => !c.dummy).length, 0) + St.cap.reduce((x, c) => x + c.length, 0) + St.limbo.length + (St.sitCards || []).length; if (tot !== 48) throw new Error('card count ' + tot); }
+    if (check) { const tot = St.deck.length + St.floor.length + St.hands.reduce((x, h) => x + h.filter(c => !c.dummy).length, 0) + St.cap.reduce((x, c) => x + c.length, 0) + St.limbo.length + (St.sitCards || []).length + Object.values(St.bon || {}).reduce((x, l) => x + l.length, 0); const want = 48 + hwBonusCards(St.hands.length).length; if (tot !== want) throw new Error('card count ' + tot + ' / ' + want); }
     if (++steps > 500) throw new Error('no end');
   }
   return { r: G.result(St), S: St };

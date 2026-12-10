@@ -11,14 +11,14 @@ from apkgen import background, foreground, legacy_icon  # 안드로이드 아이
 
 SRC = sys.argv[1] if len(sys.argv) > 1 else '/home/claude/gp/dist/index.html'
 OUT = sys.argv[2] if len(sys.argv) > 2 else '/home/claude/gp/web'
-VERSION = '1.1.2'
+VERSION = '1.2.7'
 COLOR = '#138570'
 
 PWA_HEAD = '''<link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <meta name="apple-mobile-web-app-title" content="게임 파티!">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="description" content="3D 야추 · 고스톱 · 맞고 · 윷놀이 · 세계 일주 보드 · 숫자 타일 · 마작 — AI·친구와 함께하는 파티 게임">'''
+<meta name="description" content="3D 야추 · 고스톱 · 맞고 · 윷놀이 · 세계 일주 보드 · 세계 일주 2 · 숫자 타일 · 마작 — AI·친구와 함께하는 파티 게임">'''
 
 SW = r'''/* 게임 파티! 오프라인 캐시 — 먼저 캐시로 바로 띄우고, 뒤에서 새 버전을 받아 둔다 */
 const CACHE = 'gameparty-__HASH__';
@@ -90,7 +90,7 @@ def main():
 
     manifest = {
         'id': './', 'name': '게임 파티!', 'short_name': '게임 파티', 'lang': 'ko', 'dir': 'ltr',
-        'description': 'AI·친구와 함께하는 파티 게임 9종',
+        'description': 'AI·친구와 함께하는 파티 게임 11종',
         'start_url': './', 'scope': './',
         'display': 'standalone', 'display_override': ['fullscreen', 'standalone'],
         'orientation': 'landscape', 'background_color': COLOR, 'theme_color': COLOR,
@@ -108,7 +108,7 @@ def main():
     open(os.path.join(OUT, 'sw.js'), 'w', encoding='utf-8').write(SW.replace('__HASH__', f'{VERSION}-{h}'))
     open(os.path.join(OUT, '.nojekyll'), 'w').close()
     open(os.path.join(OUT, 'README.md'), 'w', encoding='utf-8').write(
-        '# 게임 파티!\n\nAI·친구와 함께하는 파티 게임 9종: 3D 야추 · 고스톱(2~5인) · 맞고 · 윷놀이(개인전·2:2 팀전) · 세계 일주 보드(개인전·2:2 팀전) · 숫자 타일 · 마작.\n'
+        '# 게임 파티!\n\nAI·친구와 함께하는 파티 게임 11종: 3D 야추 · 고스톱(2~3인) · 맞고 · 윷놀이(개인전·2:2 팀전) · 세계 일주 보드(개인전·2:2 팀전) · 세계 일주 2(개인전·2:2 팀전) · 숫자 타일 · 마작.\n'
         '스토리 모드(이야기 25개 × 전개 5가지), 한 기기 돌려 하기, 온라인 방.\n\n'
         '- 플레이: https://kjaewonu0-a11y.github.io/gameparty/\n'
         '- 아이폰: Safari에서 열고 `···` → 공유 → 홈 화면에 추가 (웹 앱으로 열기 켜기)\n'
