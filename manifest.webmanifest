@@ -4,7 +4,7 @@
  "short_name": "게임 파티",
  "lang": "ko",
  "dir": "ltr",
- "description": "AI·친구와 함께하는 파티 게임 9종",
+ "description": "AI·친구와 함께하는 파티 게임 11종",
  "start_url": "./",
  "scope": "./",
  "display": "standalone",
