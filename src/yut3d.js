@@ -99,7 +99,7 @@ const Yut3D = (() => {
   function init() {
     if (ok !== null) return ok;
     ok = canGL(); mode = ok ? '3d' : '2d';
-    wrap = el('div', 'y3-wrap');
+    wrap = el('div', 'y3-wrap'); wrap.dataset.live = '1';
     if (!ok) { wrap.appendChild(el('div', 'y2-mat')); bindInput(wrap); return false; }
     canvas = el('canvas', 'd3-canvas'); wrap.appendChild(canvas);
     GA.el = el('div', 'y3-gauge', '<small>강</small><div class="g-bar"><i></i><u></u></div><small>약</small>'); GA.fill = GA.el.querySelector('i'); GA.mark = GA.el.querySelector('u'); wrap.appendChild(GA.el);

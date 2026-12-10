@@ -181,7 +181,7 @@ function mjAct(S, seat, a) {
 function mjFinishKakan(S, ev) {
   const { seat, k } = S.chankan, P = S.p[seat]; S.chankan = null;
   const t4 = P.hand.find(t => t.k === k), m = P.melds.find(x => x.t === 'pon' && x.k === k);
-  P.hand = P.hand.filter(t => t !== t4); m.t = 'kan'; m.tiles.push(t4); S.kans++; mjCalled(S, -1, seat, true);
+  P.hand = P.hand.filter(t => t !== t4); m.t = 'kan'; m.tiles.push(t4); m.added = t4.id; S.kans++; mjCalled(S, -1, seat, true);
   ev.push({ t: 'say', s: seat, x: '깡!' }); mjDraw(S, seat, true);
 }
 function mjCalled(S, from, seat, self) {
@@ -377,7 +377,7 @@ function mjView(S, me) {
     n: 4, me, pts: S.pts.slice(), dealer: S.dealer, round: S.round, honba: S.honba, sticks: S.sticks, wallN: S.wall.length, turn: S.turn, phase: S.phase, over: S.over,
     dora: S.dead.slice(0, S.doraN).map(t => ({ k: t.k, red: t.red })), seatWind: [0, 1, 2, 3].map(i => mjSeatWind(S, i)),
     hand: P.hand.slice().sort(mjSort), drawnId: my && S.drawn ? S.drawn.id : null,
-    p: S.p.map(Q => ({ n: Q.hand.length, melds: Q.melds.map(m => ({ t: m.t, k: m.k, open: m.open, tiles: m.tiles.map(t => ({ k: t.k, red: t.red, id: t.id })), from: m.from, called: m.called })), disc: Q.disc.slice(), riichi: Q.riichi })),
+    p: S.p.map(Q => ({ n: Q.hand.length, melds: Q.melds.map(m => ({ t: m.t, k: m.k, open: m.open, tiles: m.tiles.map(t => ({ k: t.k, red: t.red, id: t.id })), from: m.from, called: m.called, added: m.added })), disc: Q.disc.slice(), riichi: Q.riichi })),
     canTsumo: !!ct, riichiOpts: my ? mjRiichiOpts(S, me) : [], kanOpts: my ? mjKanOpts(S, me) : [], kuikae: my && S.kuikae ? S.kuikae.ks : [],
     call: S.phase === 'call' && S.callQ[0] && S.callQ[0].seat === me ? S.callQ[0] : null, last: S.last ? { seat: S.last.seat, k: S.last.tile.k, red: S.last.tile.red } : null,
     waits: P.hand.length % 3 === 1 && mjShanten(mjCounts(P.hand.map(t => t.k)), P.melds.length) === 0 ? mjWaits(mjCounts(P.hand.map(t => t.k)), P.melds.length) : [],
@@ -430,78 +430,164 @@ if (typeof document !== 'undefined' && document.head && document.createElement) 
 const MT = (t, o = {}) => {
   if (!t) return `<i class="mt bk${typeof MJ_IMG !== 'undefined' && MJ_IMG.back ? ' img' : ''} ${o.cls || ''}"></i>`;
   const cls = `mt k${t.k}${t.red ? 'r' : ''}${o.cls ? ' ' + o.cls : ''}`;
-  return `<i class="${cls}"${o.ui ? ` data-ui="${o.ui}"` : o.act ? ` data-act='${JSON.stringify(o.act)}'` : ''} title="${mjName(t.k)}"></i>`;
+  return `<i class="${cls}"${o.keep ? ` data-keep="${o.keep}"` : ''}${o.ui ? ` data-ui="${o.ui}"` : o.act ? ` data-act='${JSON.stringify(o.act)}'` : ''} title="${mjName(t.k)}"></i>`;
 };
 const mjMeldHTML = (m, size) => `<span class="mj-meld ${size}">${m.t === 'kan' && !m.open ? [MT(null), MT(m.tiles[1]), MT(m.tiles[2]), MT(null)].join('') : m.tiles.map((t, i) => MT(t, { cls: m.open && (t.id === m.called || (m.t !== 'chi' && i === m.tiles.length - 1)) ? 'side' : '' })).join('')}</span>`;
 const mjDiscHTML = (d, last) => d.map((x, i) => MT(x, { cls: `${x.riichi ? 'side' : ''}${x.called ? ' gone' : ''}${last && i === d.length - 1 ? ' last' : ''}` })).join('');
 
-/* ---------- 화면 ---------- */
+/* ---------- 화면: 입체 탁자 (가운데 점수판 · 네 방향 버림패 · 상대 손패 뒷면 · 아래 큰 손패) ---------- */
+let MJ_GEO = null; // 마지막으로 잰 탁자 크기 (다시 그릴 때 깜빡이지 않게 HTML에 바로 넣음)
+const MJ_KANJI = ['東', '南', '西', '北'];
+function mjGeo(W, H) {
+  W = Math.max(240, W); H = Math.max(220, H);
+  const land = W > H * 1.15;
+  const hw = Math.max(16, Math.min(W * .95 / 16.6, H * (land ? .118 : .072)));
+  const handH = Math.round(hw * 1.42 + 12);
+  const K = .79, under = handH * .5, avail = H - under - 2;
+  const B = Math.max(160, Math.min(W * .985, avail / K));
+  const bottom = avail;
+  return { W, H, land, hw, handH, B, dt: B / 20.4, bottom, ang: 24, persp: B * 2.6 };
+}
+/** 탁자 위 점(x: 0~B, s: 아래 모서리에서 떨어진 거리) → 화면 좌표 */
+function mjProj(G, x, s) {
+  const a = G.ang * Math.PI / 180, w = 1 + s * Math.sin(a) / G.persp;
+  return { x: G.W / 2 + (x - G.B / 2) / w, y: G.bottom - s * Math.cos(a) / w };
+}
+function mjMeld2(m, seat) {
+  if (m.t === 'kan' && !m.open) return `<span class="mjs-meld">${MT(null)}${MT(m.tiles[1])}${MT(m.tiles[2])}${MT(null)}</span>`;
+  const tiles = m.tiles, rel = m.from == null || m.from < 0 ? 3 : (m.from - seat + 4) % 4;
+  let ci = m.t === 'chi' ? tiles.findIndex(t => t.id === m.called) : tiles.findIndex(t => t.id === m.calledId);
+  if (ci < 0) ci = m.added ? tiles.length - 2 : tiles.length - 1;
+  const called = tiles[ci], add = m.added ? tiles.find(t => t.id === m.added) : null;
+  const rest = tiles.filter((t, j) => j !== ci && t !== add);
+  const pos = m.t === 'chi' || rel === 3 ? 0 : rel === 2 ? 1 : rest.length;
+  const seq = rest.map(t => MT(t)); seq.splice(pos, 0, `<span class="mjs-sd">${MT(called, { cls: 'side' })}${add ? MT(add, { cls: 'side' }) : ''}</span>`);
+  return `<span class="mjs-meld">${seq.join('')}</span>`;
+}
+/** 버림패: 6장씩 두 줄, 셋째 줄부터는 옆으로 길게 (울어 간 패는 빠짐) */
+function mjPondHTML(d, isLast) {
+  const list = d.filter(x => !x.called), rows = [list.slice(0, 6), list.slice(6, 12), list.slice(12)];
+  const lastId = isLast && d.length && !d[d.length - 1].called ? d[d.length - 1].id : null;
+  return rows.filter(r => r.length).map(r => `<div class="mjs-row">${r.map(x => MT(x, { cls: `${x.riichi ? 'side' : ''}${x.id === lastId ? ' last' : ''}${x.tg ? ' tg' : ''}`, keep: x.id === lastId ? 'mjl' + x.id : null })).join('')}</div>`).join('');
+}
 function mjRender(V, ui) {
   const me = V.me, L = ui.local, pr = V.prompt, myTurn = pr && pr.type === 'turn' && V.turn === me, rec = V.dxm && V.dxm.rec;
-  const wind = i => MJ_WIND[V.seatWind[i] - 27];
+  const G = MJ_GEO || mjGeo(innerWidth, innerHeight - 60), dt = G.dt, C = dt * 6.4, B = G.B;
+  const px = v => v.toFixed(1) + 'px';
   const dangerS = new Set(V.dxm && V.dxm.danger || []);
-  const opp = i => {
-    const P = V.p[i];
-    return `<div class="mj-op${V.turn === i && !V.over && V.phase !== 'end' ? ' cur' : ''}" data-seat="${i}"><div class="mj-oh"><b class="wd${i === V.dealer ? ' oya' : ''}">${wind(i)}</b>${img(V.P[i].av)}<span class="nm">${esc(V.P[i].name)}</span><span class="pt">${V.pts[i].toLocaleString()}</span>${P.riichi ? '<i class="mj-stick"></i>' : ''}<span class="hn">${MT(null, { cls: 'xs' })}${P.n}</span></div>
-      <div class="mj-od">${mjDiscHTML(P.disc, V.last && V.last.seat === i)}</div>${P.melds.length ? `<div class="mj-om">${P.melds.map(m => mjMeldHTML(m, 'xs')).join('')}</div>` : ''}${V.dxm && V.dxm.waits && V.dxm.waits[i] && V.dxm.waits[i].length ? `<div class="mj-xw">${V.dxm.waits[i].map(k => MT({ k }, { cls: 'xs' })).join('')}</div>` : ''}</div>`;
+  const live = V.phase !== 'end' && !V.over;
+  const rel = i => (i - me + 4) % 4, ROT = [0, -90, 180, 90];
+  // 가운데 점수판: 자리마다 바람 · 점수 (그 사람 쪽을 보게 돌려 놓음)
+  const sides = [0, 1, 2, 3].map(i => {
+    const r = rel(i), on = live && V.turn === i;
+    return `<div class="mjs-ps${on ? ' on' : ''}" style="transform:translate(-50%,-50%) rotate(${ROT[r]}deg) translateY(${px(C / 2 - dt * .55)})"><span class="w${i === V.dealer ? ' oya' : ''}">${MJ_KANJI[V.seatWind[i] - 27]}</span><b>${V.pts[i]}</b></div>`;
+  }).join('');
+  const panel = `<div class="mjs-pan" style="left:${px(B / 2 - C / 2)};top:${px(B / 2 - C / 2)};width:${px(C)};height:${px(C)}">${sides}
+    <div class="mjs-pc"><b>${MJ_KANJI[0]}${V.round + 1}局</b><span>남은 패 <em>${V.wallN}</em></span>${V.honba || V.sticks ? `<small>${V.honba ? `${V.honba}본장` : ''}${V.sticks ? ` · 공탁 ${V.sticks}` : ''}</small>` : ''}</div></div>`;
+  // 네 방향 (탁자 가운데를 기준으로 돌림): 버림패 · 리치봉 · (상대) 손패 뒷면과 운 패
+  const frames = [0, 1, 2, 3].map(i => {
+    const r = rel(i), P = V.p[i];
+    let h = `<div class="mjs-pond" style="left:${px(-3 * dt)};top:${px(C / 2 + dt * .5)}">${mjPondHTML(P.disc, V.last && V.last.seat === i)}</div>`;
+    if (P.riichi) h += `<i class="mjs-rstick" style="top:${px(C / 2 + dt * .1)}"></i>`;
+    if (r !== 0) {
+      const n = P.n, drew = live && V.turn === i && n % 3 === 2;
+      const backs = Array.from({ length: n }, (_, j) => `<i class="mjs-st${drew && j === n - 1 ? ' drew' : ''}"></i>`).join('');
+      const xr = V.dxm && V.dxm.hands && V.dxm.hands[i];
+      h += `<div class="mjs-oh${V.turn === i && live ? ' cur' : ''}" style="top:${px(B / 2 - dt * 2.05)}">${xr ? `<span class="mjs-xr">${xr.map(t => MT(t)).join('')}</span>` : `<span class="mjs-backs">${backs}</span>`}${P.melds.length ? `<span class="mjs-oms">${P.melds.map(m => mjMeld2(m, i)).join('')}</span>` : ''}</div>`;
+    }
+    return `<div class="mjs-f r${r}" style="transform:rotate(${ROT[r]}deg)">${h}</div>`;
+  }).join('');
+  const plane = `<div class="mjs-plane" style="--dt:${px(dt)};width:${px(B)};height:${px(B)};left:${px(G.W / 2 - B / 2)};top:${px(G.bottom - B)};transform:perspective(${px(G.persp)}) rotateX(${G.ang}deg)">
+    <svg class="mjs-lines" viewBox="0 0 100 100" preserveAspectRatio="none"><path d="M0 0L${50 - 3.2 * 100 / 20.4} ${50 - 3.2 * 100 / 20.4}M100 0L${50 + 3.2 * 100 / 20.4} ${50 - 3.2 * 100 / 20.4}M0 100L${50 - 3.2 * 100 / 20.4} ${50 + 3.2 * 100 / 20.4}M100 100L${50 + 3.2 * 100 / 20.4} ${50 + 3.2 * 100 / 20.4}"/><rect x="2" y="2" width="96" height="96"/></svg>
+    ${frames}${panel}</div>`;
+  // 사람 카드 (평면): 상대 3명 + 나
+  const avSz = G.land ? Math.min(64, Math.max(40, G.H * .085)) : 34;
+  const avPos = r => {
+    let p;
+    if (r === 2) { p = mjProj(G, B * .8, B); p = { x: p.x + 4, y: Math.max(2, p.y - avSz * .7) }; }
+    else if (r === 3) { p = mjProj(G, 0, B * .5); p = { x: p.x - avSz - 14, y: p.y - avSz * .6 }; }
+    else if (r === 1) { p = mjProj(G, B, B * .74); p = { x: p.x + 10, y: p.y - avSz * .6 }; }
+    else { p = mjProj(G, 0, B * .1); p = p.x - avSz - 16 >= 4 ? { x: p.x - avSz - 16, y: p.y - avSz - 10 } : { x: p.x + 4, y: p.y - avSz * 1.4 }; }
+    return { x: clamp(p.x, 4, G.W - avSz - 30), y: clamp(p.y, 2, G.H - G.handH - avSz - 26) };
   };
-  const opps = [3, 2, 1].map(d => opp((me + d) % 4)).join('');
+  const avs = [0, 1, 2, 3].map(i => {
+    const r = rel(i), p = avPos(r), P = V.p[i], Pl = V.P[i];
+    const tag = Pl.kind === 'ai' || Pl.drop ? 'AI' : Pl.kind === 'remote' ? '온라인' : '';
+    const w = V.dxm && V.dxm.waits && V.dxm.waits[i] && V.dxm.waits[i].length ? `<span class="mjs-xw">${V.dxm.waits[i].map(k => MT({ k })).join('')}</span>` : '';
+    return `<div class="mjs-av r${r}${live && V.turn === i ? ' cur' : ''}${P.riichi ? ' rch' : ''}" data-seat="${i}" style="left:${px(p.x)};top:${px(p.y)};--av:${px(avSz)}"><span class="pic">${img(Pl.av)}${i === V.dealer ? '<i class="oya">親</i>' : ''}</span><span class="nm">${esc(Pl.name)}${tag && i !== me ? `<small>${tag}</small>` : ''}</span>${P.riichi ? '<span class="rc">리치</span>' : ''}${w}</div>`;
+  }).join('');
+  // 왼쪽 위: 도라 표시패 · 본장 · 공탁
+  const doraSlots = [0, 1, 2, 3, 4].map(j => V.dora[j] ? MT(V.dora[j]) : MT(null)).join('');
+  const hud = `<div class="mjs-hud"><div class="mjs-dora">${doraSlots}</div><div class="mjs-sticks"><span><i class="mjs-hb"></i>× ${V.honba}</span><span><i class="mjs-rb"></i>× ${V.sticks}</span></div><div class="mjs-mode">4인 동풍전</div></div>`;
+  // 내 손패 (평면, 크게)
   const P = V.p[me], riichiMode = myTurn && L.mjRiichi && V.riichiOpts.length;
   const sel = myTurn ? L.mjSel : null;
-  const hand = V.hand.filter(t => t.id !== V.drawnId).map(t => mjHandTile(V, t, sel, riichiMode, rec, dangerS)).join('') + (V.drawnId ? `<span class="mj-gap"></span>${mjHandTile(V, V.hand.find(t => t.id === V.drawnId), sel, riichiMode, rec, dangerS)}` : '');
-  const info = `<div class="mj-info"><b>동${V.round + 1}국</b> ${V.honba ? `${V.honba}본장` : ''}${V.sticks ? ` · <i class="mj-stick"></i>×${V.sticks}` : ''}<span>남은 패 ${V.wallN}</span><span class="dora">도라 ${V.dora.map(t => MT(t, { cls: 'xs' })).join('')}</span></div>`;
-  let center = '';
-  if (V.phase === 'end' && V.hr) center = mjResultHTML(V);
-  const myInfo = `<div class="mj-me" data-seat="${me}"><b class="wd${me === V.dealer ? ' oya' : ''}">${wind(me)}</b><span class="pt">${V.pts[me].toLocaleString()}</span>${P.riichi ? '<i class="mj-stick"></i>' : ''}${V.waits.length && (V.easy || P.riichi) ? `<span class="wt">대기 ${V.waits.map(k => mjName(k)).join(' ')}${V.furiten ? ' <em>후리텐</em>' : ''}</span>` : ''}</div>`;
-  const table = `<div class="mj"><div class="mj-ops">${opps}</div>
-    <div class="mj-mid">${info}<div class="mj-md">${mjDiscHTML(P.disc, V.last && V.last.seat === me)}</div>${center}</div>
-    <div class="mj-bot">${myInfo}<div class="mj-hand">${hand}</div>${P.melds.length ? `<div class="mj-mm">${P.melds.map(m => mjMeldHTML(m, 'sm')).join('')}</div>` : ''}</div></div>`;
-  let bar = '';
-  if (V.over) bar = '';
-  else if (pr && pr.type === 'end') bar = btn(V.endsGame ? '최종 결과' : '다음 국', { t: 'ok' }, 'yellow', { big: true });
-  else if (pr && pr.type === 'call' && V.call) {
-    const c = V.call, lt = V.last;
-    if (rec) bar += dxmBox(V.dxm, rec.t === 'ron' ? '<b>론!</b>' : rec.t === 'pass' ? '<b>패스</b>가 좋아요' : `<b>${{ pon: '퐁', chi: '치', kan: '깡' }[rec.t]}</b>이 좋아요`);
-    bar += `<div class="hint-line">${MT(lt, { cls: 'sm' })} ${esc(V.P[lt.seat].name)}의 버림패</div>`;
-    if (c.ron) bar += btn('론!', { t: 'ron' }, 'pink' + (rec && rec.t === 'ron' ? ' hint' : ''), { big: true });
-    if (c.pon) bar += btn('퐁', { t: 'pon' }, 'yellow' + (rec && rec.t === 'pon' ? ' hint' : ''));
-    if (c.kan) bar += btn('깡', { t: 'kan' }, 'orange' + (rec && rec.t === 'kan' ? ' hint' : ''));
-    (c.chi || []).forEach(o => { bar += btn(`치 ${o.map(k => MT({ k }, { cls: 'xs' })).join('')}`, { t: 'chi', with: o }, 'blue' + (rec && rec.t === 'chi' && rec.with[0] === o[0] ? ' hint' : '')); });
-    bar += btn('패스', { t: 'pass' }, 'white' + (rec && rec.t === 'pass' ? ' hint' : ''));
-  } else if (myTurn) {
-    if (V.dxm) { const d = V.dxm; let h = d.next && d.next.length ? `다음에 뽑을 패 ${d.next.map(k => MT({ k }, { cls: 'xs' })).join('')}<br>` : ''; h += rec && rec.t === 'tsumo' ? '<b>쯔모!</b>' : rec && rec.t === 'discard' ? `빛나는 패를 버리세요${rec.riichi ? ' (<b>리치</b> 가능)' : ''}` : ''; if (d.danger && d.danger.length) h += `<br><small>빨간 테두리 = 상대가 기다리는 패</small>`; bar += dxmBox(d, h); }
-    if (V.canTsumo) bar += btn('쯔모!', { t: 'tsumo' }, 'pink' + (rec && rec.t === 'tsumo' ? ' hint' : ''), { big: true });
-    if (P.riichi) bar += `<div class="hint-line">리치 중 · 뽑은 패를 자동으로 버려요</div>`;
-    else {
-      if (V.riichiOpts.length) bar += btn(riichiMode ? '리치 취소' : '리치', null, riichiMode ? 'white' : 'purple' + (rec && rec.riichi ? ' hint' : ''), { ui: 'riichi', sub: riichiMode ? '' : '1000점 걸기' });
-      V.kanOpts.forEach(o => { bar += btn(`깡 ${MT({ k: o.k }, { cls: 'xs' })}`, { t: o.t, k: o.k }, 'orange'); });
-      const st = sel && V.hand.find(t => t.id === sel);
-      if (st) bar += btn(`버리기 ${MT(st, { cls: 'xs' })}`, { t: 'discard', id: st.id, riichi: !!riichiMode }, 'yellow');
-      bar += `<div class="hint-line">${riichiMode ? '<b>리치</b>: 빛나는 패 중 하나를 버려요' : '패를 눌러 고르고 <b>한 번 더</b> 누르면 버려요'}</div>`;
+  const handT = V.hand.filter(t => t.id !== V.drawnId).map(t => mjHandTile(V, t, sel, riichiMode, rec, dangerS)).join('');
+  const drawnT = V.drawnId ? `<span class="mjs-gap"></span>${mjHandTile(V, V.hand.find(t => t.id === V.drawnId), sel, riichiMode, rec, dangerS)}` : '';
+  const myMelds = P.melds.length ? `<span class="mjs-mms">${P.melds.map(m => mjMeld2(m, me)).join('')}</span>` : '';
+  const hand = `<div class="mjs-hand" style="--hw:${px(G.hw)};height:${px(G.handH)}">${handT}${drawnT}${myMelds}</div>`;
+  const waits = V.waits.length && (V.easy || P.riichi) && live ? `<div class="mjs-wait">대기 ${V.waits.map(k => MT({ k })).join('')}${V.furiten ? ' <em>후리텐</em>' : ''}</div>` : '';
+  // 행동 버튼 (손패 오른쪽 위, 비스듬한 버튼)
+  let acts = '', note = '';
+  const A = (label, act, cls, o = {}) => `<button class="mjs-btn ${cls}${o.hint ? ' hint' : ''}"${act ? ` data-act='${JSON.stringify(act)}'` : ` data-ui="${o.ui}"`}><span>${label}</span></button>`;
+  if (live && pr && pr.type === 'call' && V.call) {
+    const c = V.call;
+    if (c.chi) c.chi.forEach(o => { acts += A(`치${c.chi.length > 1 ? ` <span class="mini">${o.map(k => MT({ k })).join('')}</span>` : ''}`, { t: 'chi', with: o }, 'g', { hint: rec && rec.t === 'chi' && rec.with[0] === o[0] }); });
+    if (c.pon) acts += A('퐁', { t: 'pon' }, 'g', { hint: rec && rec.t === 'pon' });
+    if (c.kan) acts += A('깡', { t: 'kan' }, 'g', { hint: rec && rec.t === 'kan' });
+    if (c.ron) acts += A('론', { t: 'ron' }, 'r', { hint: rec && rec.t === 'ron' });
+    acts += A('스킵', { t: 'pass' }, 's', { hint: rec && rec.t === 'pass' });
+    note = `${MT(V.last)} ${esc(V.P[V.last.seat].name)}의 버림패`;
+  } else if (live && myTurn) {
+    if (!P.riichi) {
+      V.kanOpts.forEach(o => { acts += A(`깡 <span class="mini">${MT({ k: o.k })}</span>`, { t: o.t, k: o.k }, 'g'); });
+      if (V.riichiOpts.length) acts += A(riichiMode ? '리치 취소' : '리치', null, riichiMode ? 's' : 'o', { ui: 'riichi', hint: rec && rec.riichi });
     }
-  } else bar = `<div class="hint-line">${waitMsg(V) || (V.phase === 'call' ? '…' : '')}</div>`;
-  return { table, bar };
+    if (V.canTsumo) acts += A('쯔모', { t: 'tsumo' }, 'r', { hint: rec && rec.t === 'tsumo' });
+    note = P.riichi ? '리치 중 · 뽑은 패를 자동으로 버려요' : riichiMode ? '<b>리치</b>: 빛나는 패 중 하나를 버려요' : '버릴 패를 <b>두 번</b> 누르세요';
+  } else if (live) note = waitMsg(V);
+  const actBox = `<div class="mjs-side" style="bottom:${px(G.handH + 4)}">${acts ? `<div class="mjs-acts">${acts}</div>` : ''}${note ? `<div class="mjs-note">${note}</div>` : ''}${waits}</div>`;
+  // 기계 신 · 한 국 결과
+  let dx = '';
+  if (V.dxm && live) {
+    const d = V.dxm; let h = d.next && d.next.length ? `다음에 뽑을 패 ${d.next.map(k => MT({ k })).join('')}<br>` : '';
+    h += rec ? (rec.t === 'tsumo' ? '<b>쯔모!</b>' : rec.t === 'discard' ? `빛나는 패를 버리세요${rec.riichi ? ' (<b>리치</b>)' : ''}` : rec.t === 'ron' ? '<b>론!</b>' : rec.t === 'pass' ? '<b>스킵</b>이 좋아요' : `<b>${{ pon: '퐁', chi: '치', kan: '깡' }[rec.t] || ''}</b>이 좋아요`) : '';
+    if (d.danger && d.danger.length) h += '<br><small>빨간 테두리 = 상대가 기다리는 패</small>';
+    dx = `<div class="mjs-dxm">${dxmBox(d, h)}</div>`;
+  }
+  let res = '';
+  if (V.phase === 'end' && V.hr) res = `<div class="mjs-resw">${mjResultHTML(V)}${pr && pr.type === 'end' ? btn(V.endsGame ? '최종 결과' : '다음 국', { t: 'ok' }, 'yellow', { big: true }) : ''}</div>`;
+  const table = `<div class="mjs${G.land ? ' land' : ''}" style="--dt:${px(dt)}">${plane}${avs}${hud}${hand}${actBox}${dx}${res}</div>`;
+  return { table, bar: '' };
 }
 function mjHandTile(V, t, sel, riichiMode, rec, danger) {
   const P = V.p[V.me], myTurn = V.prompt && V.prompt.type === 'turn' && V.turn === V.me && !P.riichi;
   const ban = V.kuikae.includes(t.k) || (riichiMode && !V.riichiOpts.includes(t.id));
-  const cls = `lg${sel === t.id ? ' sel' : ''}${ban ? ' ban' : ''}${riichiMode && !ban ? ' rch' : ''}${rec && rec.t === 'discard' && rec.id === t.id ? ' rec' : ''}${danger.has(t.k) ? ' dgr' : ''}${t.id === V.drawnId ? ' drawn' : ''}`;
-  return MT(t, { cls, ui: myTurn && !ban ? 'mt:' + t.id : null });
+  const cls = `lg${sel === t.id ? ' sel' : ''}${ban && myTurn ? ' ban' : ''}${riichiMode && !ban ? ' rch' : ''}${rec && rec.t === 'discard' && rec.id === t.id ? ' rec' : ''}${danger.has(t.k) ? ' dgr' : ''}${t.id === V.drawnId ? ' drawn' : ''}`;
+  return MT(t, { cls, ui: myTurn && !ban ? 'mt:' + t.id : null, keep: t.id === V.drawnId ? 'mjd' + t.id : null });
 }
 function mjResultHTML(V) {
   const h = V.hr; let body = '';
   if (h.kind === 'agari') {
     const r = h.res, w = h.seat;
     body = `<div class="mj-rh">${img(V.P[w].av)}<b>${esc(V.P[w].name)} ${h.tsumo ? '쯔모' : `론 ← ${esc(V.P[h.from].name)}`}</b></div>
-      <div class="mj-rt">${h.hand.map(t => MT(t, { cls: 'sm' + (t.id === h.win.id ? ' last' : '') })).join('')}${h.melds.map(m => mjMeldHTML(m, 'sm')).join('')}</div>
+      <div class="mj-rt">${h.hand.map(t => MT(t, { cls: 'sm' + (t.id === h.win.id ? ' last' : '') })).join('')}<span class="mj-rm">${h.melds.map(m => mjMeld2(m, w)).join('')}</span></div>
+      <div class="mj-rdora">도라 표시 ${h.dora.map(k => MT({ k }, { cls: 'xs' })).join('')}${h.ura && h.ura.length ? ` · 뒷도라 표시 ${h.ura.map(k => MT({ k }, { cls: 'xs' })).join('')}` : ''}</div>
       <div class="mj-ry">${r.yaku.map(y => `<span>${MJ_YAKU_NAME[y[0]] || y[0]} <b>${r.ym ? '역만' : y[1] + '판'}</b></span>`).join('')}</div>
-      <div class="mj-rs">${r.ym ? '' : `${r.han}판 ${r.fu}부 `}${r.limit ? `<b>${r.limit}</b> ` : ''}${r.pay.ron ? r.pay.ron.toLocaleString() : r.pay.all ? `${r.pay.all.toLocaleString()} 올` : `${r.pay.ko.toLocaleString()} / ${r.pay.oya.toLocaleString()}`}${h.ura && h.ura.length ? ` · 뒷도라 표시 ${h.ura.map(k => MT({ k }, { cls: 'xs' })).join('')}` : ''}</div>`;
+      <div class="mj-rs">${r.ym ? '' : `${r.han}판 ${r.fu}부 `}${r.limit ? `<b>${r.limit}</b> ` : ''}${r.pay.ron ? r.pay.ron.toLocaleString() + '점' : r.pay.all ? `${r.pay.all.toLocaleString()} 올` : `${r.pay.ko.toLocaleString()} / ${r.pay.oya.toLocaleString()}`}</div>`;
   } else body = `<div class="mj-rh"><b>유국</b> · 텐파이: ${h.ten.map((t, i) => t ? esc(V.P[i].name) : '').filter(Boolean).join(', ') || '없음'}</div>${h.hands.map((x, i) => x ? `<div class="mj-rt"><small>${esc(V.P[i].name)}</small>${x.map(t => MT(t, { cls: 'xs' })).join('')}</div>` : '').join('')}`;
   const d = `<div class="mj-rd">${h.deltas.map((v, i) => `<span class="${v > 0 ? 'up' : v < 0 ? 'dn' : ''}">${esc(V.P[i].name)} ${v > 0 ? '+' : ''}${v.toLocaleString()}</span>`).join('')}</div>`;
   return `<div class="mj-res">${body}${d}</div>`;
 }
+GAMES.mahjong.noBar = true;
 GAMES.mahjong.render = mjRender;
-GAMES.mahjong.afterRender = function (V, ui) { if (!(V.prompt && V.prompt.type === 'turn')) { ui.local.mjSel = null; ui.local.mjRiichi = false; } };
+GAMES.mahjong.afterRender = function (V, ui) {
+  if (!(V.prompt && V.prompt.type === 'turn')) { ui.local.mjSel = null; ui.local.mjRiichi = false; }
+  const t = document.getElementById('table'); if (!t) return;
+  const r = t.getBoundingClientRect(); if (!r.width || !r.height) return;
+  const G = MJ_GEO;
+  if (!G || Math.abs(G.W - r.width) > 1 || Math.abs(G.H - r.height) > 1) { MJ_GEO = mjGeo(r.width, r.height); ui.rerender(); }
+};
 GAMES.mahjong.onUi = function (n, t, ui, V) {
   const L = ui.local;
   if (n === 'riichi') { L.mjRiichi = !L.mjRiichi; L.mjSel = null; Sound.play('click'); ui.rerender(); return; }
@@ -511,3 +597,5 @@ GAMES.mahjong.onUi = function (n, t, ui, V) {
     L.mjSel = id; Sound.play('click'); ui.rerender();
   }
 };
+if (typeof window !== 'undefined' && window.addEventListener) { let bdRz = 0; window.addEventListener('resize', () => { clearTimeout(bdRz); bdRz = setTimeout(() => { if (document.querySelector('#table .mb-board') && CUR && CUR.alive && CUR.ui) CUR.ui.rerender(); }, 120); }); } // 화면을 돌리면 판을 다시 맞춤 (내 선택을 기다리는 중에도)
+if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('resize', () => { if (document.querySelector('#table .mjs') && CUR && CUR.ui) { MJ_GEO = null; CUR.ui.rerender(); } });

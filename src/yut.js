@@ -231,7 +231,7 @@ function yutRender(V, ui) {
     return `<div class="yu-row${V.team ? ' team' : ''}${w === V.own ? ' me' : ''}"><i class="yu-col" style="background:${yutCol(V, w)}">${V.team ? (w === 0 ? '청' : '홍') : ''}</i><div class="yu-nm">${names}</div>
       <div class="yu-wait${canOut ? ' tap' : ''}${outP && sel === outP.id ? ' sel' : ''}${canOut && rec && rec.pid === outP.id ? ' rec' : ''}"${canOut ? ` data-ui="pk:${outP.id}"` : ''}>${outN ? toks : '<small>-</small>'}</div><div class="yu-home">${homeN ? `${img('1f3c1')}${homeN}` : ''}</div></div>`;
   }).join('');
-  const table = `<div class="yu n${V.n}"><div class="yu-board">${board}</div><div class="yu-side"><div class="yu-mat" id="yu-host"><div class="yu-info">${img(V.P[who].av)}${V.over ? '게임 끝!' : esc(V.P[who].name) + (who === V.me && V.prompt ? ' (나)' : '')}${anim ? '<i>휘익…</i>' : ''}</div><div class="yu-chips">${chips}</div></div><div class="yu-rows">${rows}</div></div></div>`;
+  const table = `<div class="yu n${V.n}"><div class="yu-board">${board}</div><div class="yu-side"><div class="yu-mat" id="yu-host" data-keep="yu-host"><div class="yu-info">${img(V.P[who].av)}${V.over ? '게임 끝!' : esc(V.P[who].name) + (who === V.me && V.prompt ? ' (나)' : '')}${anim ? '<i>휘익…</i>' : ''}</div><div class="yu-chips">${chips}</div></div><div class="yu-rows">${rows}</div></div></div>`;
   let bar = '';
   if (V.over) bar = '';
   else if (myThrow) {

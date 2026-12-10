@@ -82,7 +82,7 @@ const Dice3D = (() => {
   function init() {
     if (ok !== null) return ok;
     ok = canGL(); mode = ok ? '3d' : '2d';
-    wrap = el('div', 'd3-wrap'); hits = el('div', 'd3-hits');
+    wrap = el('div', 'd3-wrap'); wrap.dataset.live = '1'; hits = el('div', 'd3-hits');
     // 던지기 모드(컵에 담음)에서 보관한 주사위를 누르면: 컵을 내려놓고 보관 모드로 돌아간 뒤 꺼냄
     hits.addEventListener('click', e => {
       if (!e.target.closest || !e.target.closest('.dhit.kept') || !tapOK || !V || !V.rolled) return;
@@ -192,10 +192,38 @@ const Dice3D = (() => {
           if (inside) hi = d; else lo = d;
         }
         camera.position.copy(tgt).addScaledVector(dv, hi); camera.lookAt(tgt); camera.updateMatrixWorld();
+        cam = { tgt, dv, base: hi, d: hi, want: hi, until: 0 };
       }
       draw();
     }
     layoutHits();
+  }
+  /* 카메라: 평소엔 판에 꽉 맞추고, 이번 굴림이 화면 밖(특히 위쪽)으로 튈 때만 그만큼 살짝 물러났다가 멈추면 돌아옴
+     (궤적은 던지기 전에 다 계산돼 있으니 필요한 만큼을 미리 앎) */
+  let cam = null;
+  function camAt(d) { camera.position.copy(cam.tgt).addScaledVector(cam.dv, d); camera.lookAt(cam.tgt); camera.updateMatrixWorld(); }
+  function camNeed(R) {
+    if (!cam) return 0;
+    const pts = [], n = R.frames.length, K = R.K || (R.frames[0].length / 7);
+    for (let f = 0; f < n; f += 2) { const fr = R.frames[f]; for (let j = 0; j < K; j++) { const o = j * 7; pts.push(v3(fr[o], fr[o + 1] + .55, fr[o + 2]), v3(fr[o], fr[o + 1] - .5, fr[o + 2])); } }
+    return camFor(pts);
+  }
+  function camFor(pts) {
+    const ok = d => { camAt(d); return pts.every(p => { const q = p.clone().project(camera); return Math.abs(q.x) <= .96 && Math.abs(q.y) <= .94; }); };
+    let need = cam.base;
+    if (!ok(cam.base)) { let lo = cam.base, hi = cam.base * 2.2; if (ok(hi)) { for (let it = 0; it < 18; it++) { const d = (lo + hi) / 2; if (ok(d)) hi = d; else lo = d; } } need = hi; }
+    camAt(cam.d);
+    return need;
+  }
+  function camStep(now, dt) {
+    if (!cam) return false;
+    if (!anim && cupShow && (cupHeld || scripted > now) && now - (cam.chk || 0) > 120) { // 컵을 들고 있는 동안: 컵 속 주사위가 안 잘리게
+      cam.chk = now; const pts = []; inCup().forEach(d => { const b = d.rb.position; pts.push(v3(b.x, b.y + .55, b.z), v3(b.x, b.y - .5, b.z)); });
+      const nd = pts.length ? camFor(pts) : cam.base; if (nd > cam.base * 1.005) { cam.want = Math.max(nd, cam.want === cam.base ? 0 : cam.want * .98); cam.until = now + 500; }
+    }
+    if (cam.want !== cam.base && !anim && now > cam.until) cam.want = cam.base;
+    const diff = cam.want - cam.d; if (Math.abs(diff) < .005) { if (diff) { cam.d = cam.want; camAt(cam.d); layoutHits(); } return false; }
+    cam.d += diff * Math.min(1, dt * (diff > 0 ? 9 : 4)); camAt(cam.d); layoutHits(); return true;
   }
 
   /* ---------- 컵: 실시간 물리 ---------- */
@@ -390,8 +418,9 @@ const Dice3D = (() => {
       if (!tweens.length) layoutHits();
     }
     if (!(anim && anim.phase === 'throw') && stepCup(dt, now)) active = true;
+    if (camStep(now, dt)) active = true;
     draw();
-    if (active) kick(); else lastF = 0;
+    if (active || (cam && cam.d !== cam.base)) kick(); else lastF = 0;
   }
   function tween(ms, fn, done, d) { tweens.push({ t0: performance.now(), ms: TURBO ? 1 : ms, fn, done, d }); kick(); }
 
@@ -443,6 +472,7 @@ const Dice3D = (() => {
     }
     cupHeld = false; scripted = 0;
     A.phase = 'throw'; A.R = R; A.t0 = now; A.fps = 60 * (Save.d.speed === 2 ? 1.3 : 1); A.hi = 0;
+    if (cam && !TURBO) { const nd = camNeed(R); if (nd > cam.base * 1.005) cam.want = nd; }
     A.total = R.frames.length / A.fps * 1000 + 120;
     Sound.play('throw');
   }
@@ -468,7 +498,9 @@ const Dice3D = (() => {
   }
   function finishThrow() {
     const A = anim; A.done = true; anim = null;
+    if (cam) cam.until = performance.now() + 650;
     cupShow = false; setCupAlpha(0); cupHeld = false; scripted = 0;
+    coolUntil = performance.now() + 650; calmDown(); // 다 멈추고 점수가 보인 뒤 잠깐은 다시 못 던짐
     cupPos.x = CUP_HOME[0]; cupPos.z = CUP_HOME[1]; cupY = CUP_REST; Object.keys(jit).forEach(k => jit[k] = 0); placeCup();
     A.idxs.forEach((i, j) => { const d = dice[i], e = A.R.ends[j]; d.g.position.copy(e.pf); d.g.quaternion.copy(e.qf); d.tp.copy(e.pf); d.tq.copy(e.qf); d.st = 'tray'; });
     draw();
@@ -558,23 +590,41 @@ const Dice3D = (() => {
     if (ui && list.length) setTimeout(() => ui.rerender(), 0);
   }
   function pickUp() { if (cupHeld) return; cupHeld = true; scoop(150); }
+  /** 버튼으로 굴리기: 컵에 담아 잠깐 흔들다가 실제로 던져서 멈춘 눈이 결과 (난수로 정하지 않음) */
+  function throwNow() {
+    if (!interactive || anim || !ui || performance.now() < coolUntil || (myThrow && performance.now() - myThrow.t < 6000)) return !!(myThrow || anim);
+    if (mode !== '3d') { const a = (RNG.float() - .5) * .8; release([Math.sin(a), -Math.cos(a)], .55 + RNG.float() * .35); return true; }
+    if (!armed()) scoop(160); else if (!cupped()) pickUp();
+    cupHeld = true; scripted = performance.now() + 700; showCup(); kick();
+    const u = ui;
+    setTimeout(() => {
+      if (u !== ui || !interactive || anim) return;
+      const toC = [-cupPos.x, -cupPos.z], l = Math.hypot(...toC) || 1, ang = (RNG.float() - .5) * .9, c = Math.cos(ang), sn = Math.sin(ang);
+      release([(toC[0] * c - toC[1] * sn) / l, (toC[0] * sn + toC[1] * c) / l], .5 + RNG.float() * .4, [cupPos.x, cupPos.z]);
+    }, 720);
+    return true;
+  }
   function setDown() { if (!cupHeld) return; cupHeld = false; kick(); if (ui) setTimeout(() => ui.rerender(), 0); }
   const cupped = () => mode === '3d' && !anim && dice.some(d => d.st === 'cup' || d.st === 'gather');
   /** 던지기 모드: 첫 굴림이거나, 던지기 모드 버튼으로 컵에 담았을 때만 잡고 던질 수 있음 (보관하다가 실수로 던지지 않게) */
   const armed = () => !V || !V.rolled || (mode === '3d' ? cupped() || cupHeld : d2armed);
   function warnKeep() { const t = performance.now(); if (t - warnT > 2500) { warnT = t; UI.toast('지금은 보관 모드예요. 던지려면 <던지기 모드>를 눌러요'); } }
   function release(dir, pow, o) {
-    if (!interactive || !ui) return;
-    myThrow = { t: performance.now() }; interactive = false; tapOK = false;
+    if (!interactive || !ui || anim || performance.now() < coolUntil) return;
+    if (myThrow && performance.now() - myThrow.t < 6000) return; // 방금 보낸 굴림이 아직 처리 중
+    myThrow = { t: performance.now(), prevId: V && V.roll ? V.roll.id : null }; interactive = false; tapOK = false;
+    calmDown();
     const a = { t: 'roll', dir: [+dir[0].toFixed(3), +dir[1].toFixed(3)], pow: +clamp(pow, .2, 1).toFixed(2) };
     if (o) a.o = [+o[0].toFixed(2), +o[1].toFixed(2)];
     if (mode === '3d' && V) { const which = ALL().filter(i => !V.keep[i] || !V.rolled); const P = physThrow(which, a.dir, a.pow, a.o); a.vals = P.vals; a.tok = P.tok; }
-    if (!ui.send(a)) { myThrow = null; pendingPlan = null; frozen = false; interactive = true; tapOK = true; if (V && V.rolled) unscoop(); else cupHeld = false; }
+    if (!ui.send(a)) { myThrow = null; pendingPlan = null; frozen = false; interactive = true; tapOK = true; coolUntil = performance.now() + 400; if (V && V.rolled) unscoop(); else cupHeld = false; }
   }
+  /** 흔들기 감지를 처음부터: 폰을 잠깐(0.45초) 가만히 둬야 다시 흔들기로 던질 수 있음 */
+  function calmDown() { SH.on = false; SH.tilt = 0; SH.g0 = null; SH.shook = 0; SH.e = 0; SH.calm = true; SH.calmT = 0; }
   function bindInput(node) {
     let drag = null;
     node.addEventListener('pointerdown', e => {
-      if (!interactive || anim || e.target.closest('.dhit, .d2')) return;
+      if (!interactive || anim || performance.now() < coolUntil || e.target.closest('.dhit, .d2')) return;
       Sound.init(); askPerm(true);
       if (!armed()) { warnKeep(); return; }
       if (mode === '2d') { drag = { pts: [[e.clientX, e.clientY, performance.now()]] }; return; }
@@ -610,7 +660,8 @@ const Dice3D = (() => {
     node.addEventListener('pointerup', up); node.addEventListener('pointercancel', up);
   }
   // 흔들기: 폰을 흔들면 컵을 들고 흔듦 (멈춰도 던지지 않음). 흔들다가 폰을 뒤집으면(크게 기울이면) 쏟음
-  const SH = { on: false, t0: 0, last: 0, shook: 0, e: 0, g: null, g0: null, tilt: 0, prev: 0, nk: 0, armT: 0 };
+  const SH = { on: false, t0: 0, last: 0, shook: 0, e: 0, g: null, g0: null, tilt: 0, prev: 0, nk: 0, armT: 0, calm: false, calmT: 0 };
+  let coolUntil = 0;
   const IOS_SIGN = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) ? -1 : 1;
   const TILT_POUR = 55 * Math.PI / 180;
   function screenAcc(x, y) {
@@ -627,6 +678,8 @@ const Dice3D = (() => {
     let x, y, z; const A = e.acceleration;
     if (A && A.x != null) { x = A.x; y = A.y; z = A.z; } else if (hasG) { x = G.x - SH.g[0]; y = G.y - SH.g[1]; z = G.z - SH.g[2]; } else return;
     const mag = Math.hypot(x, y, z), [sx, sy] = screenAcc(x, y);
+    if (SH.calm) { if (mag < 4) { if (!SH.calmT) SH.calmT = now; if (now - SH.calmT > 450) SH.calm = false; } else SH.calmT = 0; return; }
+    if (now < coolUntil) return;
     // 1) 흔들기
     if (!SH.on && mag > 13) { SH.on = true; SH.t0 = now; SH.last = now; SH.e = 0; if (mode === '3d') { pickUp(); if (!SH.g0) armFlip(); } }
     if (SH.on) {
@@ -669,7 +722,7 @@ const Dice3D = (() => {
     fit();
   }
   function reset() {
-    anim = null; tweens = []; lastRoll = null; turnKey = null; d2armed = false; myThrow = null; cupHeld = false; scripted = 0; clearTimeout(gatherTimer); clearTimeout(aiTimer); pendingPlan = null; frozen = false; aiT = 0;
+    anim = null; tweens = []; lastRoll = null; turnKey = null; d2armed = false; myThrow = null; coolUntil = 0; cupHeld = false; scripted = 0; clearTimeout(gatherTimer); clearTimeout(aiTimer); pendingPlan = null; frozen = false; aiT = 0;
     if (mode !== '3d' || !cupB) return;
     dice.forEach(d => { removeFromCup(d); d.st = 'hidden'; d.keep = false; d.g.visible = false; });
     cupShow = false; setCupAlpha(0); cupPos.x = CUP_HOME[0]; cupPos.z = CUP_HOME[1]; cupY = CUP_REST; Object.keys(jit).forEach(k => jit[k] = 0); placeCup();
@@ -705,8 +758,9 @@ const Dice3D = (() => {
       }
     }
     turnKey = tk;
-    interactive = mine && V.left > 0 && !(V.rolled && V.keep.every(Boolean)) && !anim;
-    tapOK = mine && V.left > 0 && V.rolled && !anim;
+    const echo = myThrow && myThrow.prevId !== undefined && (V.roll ? V.roll.id : null) === myThrow.prevId && performance.now() - myThrow.t < 6000; // 보낸 굴림이 아직 안 돌아옴
+    interactive = mine && V.left > 0 && !(V.rolled && V.keep.every(Boolean)) && !anim && !echo;
+    tapOK = mine && V.left > 0 && V.rolled && !anim && !echo;
     if (interactive) listenMotion();
     if (V.over && !anim) { cupShow = false; setCupAlpha(0); }
     fit(); kick();
@@ -765,5 +819,27 @@ const Dice3D = (() => {
     return { cnt: cnt.slice(1), ms: Math.round(performance.now() - t0), bad: retries };
   }
   /*</test>*/
-  return { attach, sync, busy, pending, remaining, needPerm, askPerm, cupped, aiThrow, scoop: () => { if (!interactive) return; if (mode === '2d') { d2armed = true; draw2d(); if (ui) ui.rerender(); } else scoop(220); }, uncup: () => { if (!interactive || !V || !V.rolled) return; if (mode === '2d') { d2armed = false; draw2d(); if (ui) ui.rerender(); } else unscoop(); }, armed: () => !!V && interactive && armed(), get mode() { return mode; }, get dpr() { return dpr; }, /*<test>*/faces, dice, testStats, testFlick: (dir = [-.8, -.6], pow = .7) => { if (!interactive || anim) return false; if (mode === '3d') pickUp(); release(dir, pow, mode === '3d' ? [cupPos.x, cupPos.z] : null); return true; }, cupInfo: () => ({ show: cupShow, alpha: cupAlpha, held: cupHeld, inCup: inCup().length }), /*</test>*/ reset };
+  
+  /** 시험용: 여러 번 던져 보고 판 밖으로 나간 주사위를 셈 (게임에서는 안 씀) */
+  function _fuzz(n, o = {}) {
+    init(); if (mode !== '3d' || !cupB) return null;
+    const R = { n: 0, bad: 0, outEnd: 0, outFly: 0, maxOut: 0, attempts: 0, ex: [] }, rr = mulberry32(o.seed || 7);
+    for (let t = 0; t < n; t++) {
+      const k = o.k || 2, cx = (rr() * 2 - 1) * CXM, cz = (rr() * 2 - 1) * CZM, ang = rr() * Math.PI * 2;
+      const toward = o.wall ? [Math.sign(cx || 1) * (rr() < .5 ? 1 : 0), Math.sign(cz || 1)] : [Math.cos(ang), Math.sin(ang)];
+      // 실제처럼: 들어 올려 흔드는 중인 컵 (기울기·흔들림 포함) 속 주사위
+      const cy = (o.low ? CUP_REST : CUP_LIFT) + rr() * .28, tk = o.tilt ? o.tilt * (.6 + rr() * .4) : 0, cq = new T.Quaternion().setFromEuler(new T.Euler(o.tilt ? toward[1] * tk : (rr() - .5) * .4, 0, o.tilt ? -toward[0] * tk : (rr() - .5) * .4)), cp = v3(cx + (rr() - .5) * .44, cy, cz + (rr() - .5) * .4);
+      const snap = { cup: { p: { x: cp.x, y: cp.y, z: cp.z }, q: { x: cq.x, y: cq.y, z: cq.z, w: cq.w } }, dice: Array.from({ length: k }, (_, j) => { const d = DROP[j], q = CUBEQ[Math.floor(rr() * 24)], w = v3(d[0] + (rr() - .5) * .3, d[1] + rr() * .4, d[2] + (rr() - .5) * .3).applyQuaternion(cq).add(cp); return { p: { x: w.x, y: w.y, z: w.z }, q: { x: q.x, y: q.y, z: q.z, w: q.w }, v: { x: (rr() - .5) * 16, y: (rr() - .5) * 10, z: (rr() - .5) * 16 }, w: { x: (rr() - .5) * 30, y: (rr() - .5) * 30, z: (rr() - .5) * 30 } }; }) };
+      const how = { seed: (rr() * 4294967296) >>> 0, dir: toward, pow: o.pow != null ? o.pow : .2 + rr() * .8 };
+      let used = 0; const r0 = plan(snap, Object.assign({}, how, { _cnt: c => { used = c; } }));
+      R.n++; if (!r0.good) R.bad++;
+      let hy = 0; r0.frames.forEach((fr, fi) => { if (fi > 12) for (let j = 0; j < k; j++) hy = Math.max(hy, fr[j * 7 + 1]); }); (R.hy = R.hy || []).push(+hy.toFixed(2));
+      let fly = 0; r0.frames.forEach(fr => { for (let j = 0; j < k; j++) { const x = fr[j * 7], z = fr[j * 7 + 2], ox = Math.max(Math.abs(x) - HX, Math.abs(z) - HZ); if (ox > 0) { fly = Math.max(fly, ox); } } });
+      if (fly > .05) { R.outFly++; R.maxOut = Math.max(R.maxOut, +fly.toFixed(2)); if (R.ex.length < 5) R.ex.push({ cx: +cx.toFixed(2), cz: +cz.toFixed(2), dir: toward.map(v => +(+v).toFixed(2)), pow: +how.pow.toFixed(2), fly: +fly.toFixed(2) }); }
+      if (r0.ends.some(e => Math.abs(e.p.x) > HX - .45 || Math.abs(e.p.z) > HZ - .45)) R.outEnd++;
+    }
+    if (R.hy) { const h = R.hy.sort((a, b) => a - b), q = f => h[Math.min(h.length - 1, Math.floor(h.length * f))]; R.hy = { p50: q(.5), p90: q(.9), p99: q(.99), max: h[h.length - 1], over25: h.filter(v => v > 2.5).length, over3: h.filter(v => v > 3).length }; }
+    return R;
+  }
+  return { attach, sync, busy, pending, remaining, needPerm, askPerm, cupped, aiThrow, throwNow, _fuzz, _dice: () => ({ inter: interactive, anim: !!anim, HX, HZ, d: dice.slice(0, N).map(d => { const q = d.g.position.clone().project(camera); return { st: d.st, vis: d.g.visible, x: +d.g.position.x.toFixed(2), y: +d.g.position.y.toFixed(2), z: +d.g.position.z.toFixed(2), sx: +q.x.toFixed(3), sy: +q.y.toFixed(3) }; }) }), scoop: () => { if (!interactive) return; if (mode === '2d') { d2armed = true; draw2d(); if (ui) ui.rerender(); } else scoop(220); }, uncup: () => { if (!interactive || !V || !V.rolled) return; if (mode === '2d') { d2armed = false; draw2d(); if (ui) ui.rerender(); } else unscoop(); }, armed: () => !!V && interactive && armed(), get mode() { return mode; }, get dpr() { return dpr; }, /*<test>*/faces, dice, testStats, testFlick: (dir = [-.8, -.6], pow = .7) => { if (!interactive || anim) return false; if (mode === '3d') pickUp(); release(dir, pow, mode === '3d' ? [cupPos.x, cupPos.z] : null); return true; }, cupInfo: () => ({ show: cupShow, alpha: cupAlpha, held: cupHeld, inCup: inCup().length }), /*</test>*/ reset };
 })();

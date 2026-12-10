@@ -2,7 +2,7 @@
 /* =========================================================
    화면: 타이틀 · 홈 · 일반 플레이 · 스토리 · 함께하기 · 규칙서 · 설정
    ========================================================= */
-const APP_VER = '1.1.2';
+const APP_VER = '1.2.6';
 const DIFF_KO = ['쉬움', '보통', '어려움'];
 const App = { back: null };
 let DLG = null;
@@ -108,11 +108,13 @@ async function freeSetup(gid) {
   const html = `<p class="m-desc">${G.goal} · ${G.tag}</p>
     <div class="field"><label>AI 난이도</label>${seg('lv', DIFF_KO, cfg.lv)}</div>
     ${nOpts.length > 1 ? `<div class="field"><label>AI 상대 수</label>${seg('n', nOpts.map(x => x + '명'), 0)}</div>` : `<p class="m-note">${G.team ? 'AI 짝꿍 1명과 한 팀 · 상대 팀 AI 2명' : `AI ${nOpts[0]}명과 함께해요`}</p>`}
+    ${gid === 'board' || gid === 'boardteam' ? `<div class="field"><label>게임 방식 <small>(공식 규칙)</small></label>${seg('bdm', ['기본: 끝까지', '짧은 게임', '시간 제한 45분'], 0)}</div>` : ''}
+    ${gid === 'board2' || gid === 'board2team' ? `<div class="field"><label>게임 방식</label>${seg('bdm', ['기본: 끝까지', '단축(+100만)', '시간 제한 45분'], 0)}</div><div class="field"><label>건물 짓는 때 <small>(한 바퀴 돈 뒤)</small></label>${seg('b2b', ['내 차례 시작에 (설명서)', '내 땅에 섰을 때'], 0)}</div><div class="field"><label>은행에 팔 때</label>${seg('b2s', ['제값', '반값'], 0)}</div>` : ''}
     <div class="field"><label>${pp ? '점당 코인' : '판돈'} <small>(${G.payout})</small></label>${seg('stake', stakes.map(fmt), 1)}</div>`;
   const v = await UI.modal({
     icon: G.icon, title: G.name, html, dismiss: false, cls: 'setup',
     buttons: [{ label: '규칙', v: 'rules', cls: 'white' }, { label: '취소', v: false, cls: 'gray' }, { label: '시작!', v: true, cls: 'yellow' }],
-    onOpen: w => bindSeg(w, (k, i) => { if (k === 'lv') cfg.lv = i; if (k === 'n') cfg.n = nOpts[i]; if (k === 'stake') cfg.stake = stakes[i]; }),
+    onOpen: w => bindSeg(w, (k, i) => { if (k === 'lv') cfg.lv = i; if (k === 'n') cfg.n = nOpts[i]; if (k === 'stake') cfg.stake = stakes[i]; if (k === 'bdm') cfg.bdMode = ['full', 'short', 'time'][i]; if (k === 'b2b') cfg.b2Build = ['turn', 'land'][i]; if (k === 'b2s') cfg.b2Sell = ['full', 'half'][i]; }),
   });
   if (v === 'rules') { await UI.modal({ icon: G.icon, title: `${G.name} 규칙`, html: rulesHTML(gid), cls: 'rules-m', buttons: [{ label: '확인', v: true, cls: 'yellow' }] }); return freeSetup(gid); }
   if (!v) return;
@@ -123,7 +125,7 @@ async function playFree(gid, cfg) {
   const G = GAMES[gid], pp = !!G.perPoint, me = { name: Save.d.name, av: Save.d.av, kind: 'local' };
   const opps = pickRoster(cfg.n).map(r => ({ name: r[1], av: r[0], kind: 'ai', pers: r[2], level: cfg.lv }));
   const players = [me, ...opps];
-  const opts = { solo: true, mode: 'free', easy: cfg.lv === 0, dxm: dxmOn(), carry: cfg.carry || 1, sun: cfg.sun };
+  const opts = { solo: true, mode: 'free', easy: cfg.lv === 0, dxm: dxmOn(), carry: cfg.carry || 1, sun: cfg.sun, bdMode: cfg.bdMode || 'full', bdMin: 45, b2Build: cfg.b2Build || 'turn', b2Sell: cfg.b2Sell || 'full' };
   if (!pp) Save.addCoins(-cfg.stake);
   const res = await runMatch(gid, players, opts, { onBack: m => leaveConfirm(m, pp ? '나가면 이번 판은 무효예요.' : '나가면 판돈은 돌려받지 못해요.') });
   if (!res) return scrFree();
@@ -227,7 +229,7 @@ function scrSettings() {
       <div class="field data"><label>데이터 <small>(다른 기기로 옮기기)</small></label><div class="data-row">
         <button class="btn blue sm" id="bk-out">백업 코드 만들기</button><button class="btn green sm" id="bk-in">백업 코드 넣기</button><button class="btn white sm" id="reset">초기화</button></div></div>
     </div>
-    <div class="credits"><b>게임 파티! v${APP_VER}</b><br><b>무료 에셋 · 라이선스</b><br>캐릭터·아이콘: Microsoft Fluent Emoji 3D (MIT)<br>글꼴: 주아체 Jua (SIL Open Font License 1.1)<br>3D: three.js (MIT) · 물리: cannon-es (MIT)<br>화투 그림: Louie Mantia의 하나후다 덱(위키백과), dotty-dev 색 보정판 (CC BY-SA 4.0, 크기만 줄임)<br>마작패 그림: FluffyStuff riichi-mahjong-tiles (CC0 퍼블릭 도메인)<br>주사위·윷·말판·숫자 타일 그림·효과음·배경음악: 앱 안에서 직접 그리고 작곡·합성</div></div>`);
+    <div class="credits"><b>게임 파티! v${APP_VER}</b><br><b>무료 에셋 · 라이선스</b><br>캐릭터·아이콘: Microsoft Fluent Emoji 3D (MIT)<br>세계 일주 2 국기·일부 아이콘: Twemoji (CC BY 4.0)<br>글꼴: 주아체 Jua (SIL Open Font License 1.1)<br>3D: three.js (MIT) · 물리: cannon-es (MIT)<br>화투 그림: Louie Mantia의 하나후다 덱(위키백과), dotty-dev 색 보정판 (CC BY-SA 4.0, 크기만 줄임)<br>마작패 그림: FluffyStuff riichi-mahjong-tiles (CC0 퍼블릭 도메인)<br>주사위·윷·말판·숫자 타일 그림·효과음·배경음악: 앱 안에서 직접 그리고 작곡·합성</div></div>`);
   $('#nm').addEventListener('change', e => {
     const was = dxmOn(); d.name = e.target.value.trim().slice(0, 8) || '플레이어'; Save.save();
     if (!was && dxmOn()) { Sound.play('win'); UI.confetti(); UI.modal({ icon: '1f52e', title: '데우스 엑스 마키나 강림', html: '<p>기계 신이 당신 편이 되었습니다.<br>혼자 하는 게임(일반·스토리)에서 앞으로 나올 눈과 숨은 패를 꿰뚫어 보고 최선의 수를 알려 줘요.</p><p class="m-note">함께하기(한 기기·온라인)에서는 잠들어 있어요.</p>', buttons: [{ label: '신의 가호를!', v: true, cls: 'purple' }], cls: 'dxm-reveal' }); }
@@ -347,3 +349,4 @@ function boot() {
 }
 registerSW();
 window.addEventListener('DOMContentLoaded', boot);
+

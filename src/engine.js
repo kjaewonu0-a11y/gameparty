@@ -442,9 +442,20 @@ class Match {
       }
     });
   }
+  /** 차례와 상관없이 할 수 있는 행동 (예: 보드게임 집 짓기·저당). 기다리는 프롬프트는 그대로 둠 */
+  side(seat, a) {
+    if (!this.G.side || !this.alive || seat < 0) return false;
+    let ev; try { ev = this.G.side(this.S, seat, a); } catch (e) { console.error(e); return false; }
+    if (ev === false) return false;
+    // 이 행동으로 기다리던 차례가 바뀌었으면(거래 제안·경매·빚 등) 그 프롬프트를 끝내고 새로 물어봄
+    const w = this.waiter, np = this.G.next(this.S), op = w && w.pr;
+    const same = !!np && !!op && np.type === op.type && np.seat === op.seat && !np.race === !op.race;
+    if (w && !same) { this.waiter = null; w.timers.forEach(clearTimeout); w.res(ev || []); return true; }
+    this.render(ev || []); return true;
+  }
   submit(seat, a) {
     const w = this.waiter; if (!w || !this.alive) return false;
-    if (seat >= 0) { const seats = w.pr.race ? w.pr.race.seats : [w.pr.seat]; if (!seats.includes(seat)) return false; }
+    if (seat >= 0) { const seats = w.pr.race ? w.pr.race.seats : [w.pr.seat]; if (!seats.includes(seat)) return this.side(seat, a); }
     let ev; try { ev = this.G.act(this.S, seat, a, w.pr); } catch (e) { console.error(e); return false; }
     if (ev === false) return false;
     this.waiter = null; w.timers.forEach(clearTimeout); w.res(ev || []); return true;
@@ -460,10 +471,41 @@ function G_aiDelay(m, s, pr) {
 function filterEv(ev, seat) { const out = []; for (const e of ev) { if (e.t === 'private') { if (e.s === seat) out.push(e.e); } else out.push(e); } return out; }
 
 /** 테이블 화면 그리기 (로컬/원격 공용) */
+/** 다시 그리기: 통째로 바꾸되, data-keep 표시가 있는 요소는 같은 노드를 그대로 다시 씀
+ *  (말이 (0,0)에서 다시 날아오거나 카드·창의 등장 애니메이션이 매번 다시 재생되는 것을 막음)
+ *  data-keep-style: 인라인 style은 새 값만 덮어씀 (JS가 넣은 transform·크기는 유지)
+ *  data-live 자식(3D 캔버스 등)은 떼지 않고 그대로 둠 · data-scroll: 스크롤 위치 유지 */
+const keyHash = s => { let h = 5381; for (let i = 0; i < s.length; i++) h = (h * 33 ^ s.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
+function setKeep(root, html) {
+  const old = new Map();
+  root.querySelectorAll('[data-keep]').forEach(e => { if (!old.has(e.dataset.keep)) old.set(e.dataset.keep, e); });
+  const scr = new Map(); root.querySelectorAll('[data-scroll]').forEach(e => { if (e.scrollTop) scr.set(e.dataset.scroll, e.scrollTop); });
+  const live = [...root.querySelectorAll('[data-live]')].map(e => [e, e.parentNode]);
+  live.forEach(([e]) => e.remove()); // 3D 캔버스는 지워지는 옛 노드와 같이 버려지지 않게 먼저 빼 둠 (아래에서 같은 틀로 바로 돌려놓음)
+  root.innerHTML = html;
+  if (old.size) root.querySelectorAll('[data-keep]').forEach(n => {
+    const o = old.get(n.dataset.keep); if (!o || !n.isConnected) return; old.delete(n.dataset.keep);
+    for (const a of [...o.attributes]) if (a.name !== 'style' && !n.hasAttribute(a.name)) o.removeAttribute(a.name);
+    for (const a of [...n.attributes]) if (a.name !== 'style' && o.getAttribute(a.name) !== a.value) o.setAttribute(a.name, a.value);
+    if ('keepStyle' in n.dataset) { const ns = n.style; for (let i = 0; i < ns.length; i++) o.style.setProperty(ns[i], ns.getPropertyValue(ns[i])); }
+    else if (o.getAttribute('style') !== n.getAttribute('style')) { if (n.hasAttribute('style')) o.setAttribute('style', n.getAttribute('style')); else o.removeAttribute('style'); }
+    const lv = [...o.children].filter(c => c.hasAttribute('data-live'));
+    const cur = [...o.childNodes].filter(c => !(c.nodeType === 1 && c.hasAttribute('data-live')));
+    const same = cur.length === n.childNodes.length && cur.every((c, i) => c.isEqualNode(n.childNodes[i]));
+    if (!same) o.replaceChildren(...lv, ...n.childNodes);
+    n.replaceWith(o);
+  });
+  live.forEach(([e, par]) => { // 원래 있던 틀(같은 data-keep)로 돌려놓음. 틀이 없어졌으면 다음 attach가 알아서 붙임
+    if (e.isConnected) return;
+    const k = par && par.dataset && par.dataset.keep, host = k ? root.querySelector(`[data-keep="${CSS.escape(k)}"]`) : null;
+    if (host) host.insertBefore(e, host.firstChild);
+  });
+  root.querySelectorAll('[data-scroll]').forEach(e => { const v = scr.get(e.dataset.scroll); if (v) e.scrollTop = v; });
+}
 function drawTable(G, V, ui, ev) {
   const root = $('#table'), bar = $('#bar'); if (!root) return;
   const out = G.render(V, ui);
-  root.innerHTML = out.table; bar.innerHTML = out.bar ? `<div class="bar-in">${out.bar}</div>` : '';
+  setKeep(root, out.table); bar.innerHTML = out.bar ? `<div class="bar-in">${out.bar}</div>` : '';
   bar.classList.toggle('empty', !out.bar);
   if (G.afterRender) { try { G.afterRender(V, ui, ev); } catch (e) { console.error(e); } }
   if (ev && ev.length) showEvents(ev, V);
@@ -502,7 +544,7 @@ function bindTableClicks() {
   document.addEventListener('click', e => {
     const t = e.target.closest('#table [data-act], #bar [data-act], #table [data-ui], #bar [data-ui]');
     if (!t || t.disabled || !CUR || !CUR.ui) return;
-    if (t.dataset.act) { Sound.play('click'); CUR.ui.send(JSON.parse(t.dataset.act)); }
+    if (t.dataset.act) { const now = performance.now(); if (now - (bindTableClicks.last || 0) < 350) return; bindTableClicks.last = now; Sound.play('click'); CUR.ui.send(JSON.parse(t.dataset.act)); }
     else CUR.ui.onUi(t.dataset.ui, t);
   });
 }

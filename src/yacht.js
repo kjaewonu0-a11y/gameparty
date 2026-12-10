@@ -106,6 +106,7 @@ function yKeepMask(dice, cnt, cur) {
 }
 
 /* ---------- 게임 정의 ---------- */
+const Y_ROLL_LOCK = 1800, Y_ACT_LOCK = 700; // ms: 다음 굴림까지 · 보관/기록까지 최소 간격
 GAMES.yacht = {
   id: 'yacht', name: '3D 야추', icon: '1f3b2', color: 'pink', minP: 1, maxP: 4, hidden: false, ready: true,
   tag: '1~4인 · 주사위', goal: '12라운드 총점 1위', payout: '1등 판돈 × 인원 수',
@@ -120,11 +121,15 @@ GAMES.yacht = {
   aiDelay(S, s, pr, lv) {
     const plan = this.aiAct(S, s, lv), base = TURBO ? 30 : (plan.t === 'keep' ? 380 : plan.t === 'roll' ? 650 : 950) * (0.85 + RNG.float() * .4);
     const busy = (typeof Dice3D !== 'undefined' && Dice3D.remaining) ? Dice3D.remaining() : 0;
-    return base + busy / speedF();
+    const lock = TURBO || !S.rollAt ? 0 : Math.max(0, (plan.t === 'roll' ? Y_ROLL_LOCK : Y_ACT_LOCK) - (Date.now() - S.rollAt) + 120); // 잠금 시간이 지난 뒤에 움직이게
+    return base + Math.max(busy, lock) / speedF();
   },
   act(S, seat, a) {
     if (seat !== S.turn || S.over || !a) return false;
     const ev = [];
+    // 굴린 주사위가 멈추기 전에는 다시 굴리기·보관·기록을 받지 않음 (연속 흔들기·연타로 기회가 두 번 쓰이는 것 방지)
+    const since = S.rollAt ? Date.now() - S.rollAt : 1e9;
+    if (!TURBO && (a.t === 'roll' ? since < Y_ROLL_LOCK : (a.t === 'keep' || a.t === 'keepset' || a.t === 'score') && since < Y_ACT_LOCK)) return false;
     if (a.t === 'roll') {
       if (S.left <= 0) return false;
       if (!S.rolled) S.keep = [false, false, false, false, false];
@@ -132,7 +137,7 @@ GAMES.yacht = {
       if (!which.length) return false;
       const phys = Array.isArray(a.vals) && a.vals.length === 5 && which.every(i => Number.isInteger(a.vals[i]) && a.vals[i] >= 1 && a.vals[i] <= 6);
       for (const i of which) S.dice[i] = phys ? a.vals[i] : RNG.int(6) + 1; // 물리 결과가 없으면 지금 이 순간의 난수
-      S.left--; S.rolled = true; S.rollN++;
+      S.left--; S.rolled = true; S.rollN++; S.rollAt = Date.now();
       const num = (x, lo, hi, d) => (typeof x === 'number' && isFinite(x)) ? clamp(x, lo, hi) : d;
       const dir = Array.isArray(a.dir) ? [num(a.dir[0], -1, 1, -.85), num(a.dir[1], -1, 1, -.5)] : null;
       S.roll = { id: RNG.u32().toString(36) + S.rollN, n: S.rollN, seat, which, vals: S.dice.slice(), seed: RNG.u32(), tok: typeof a.tok === 'string' ? a.tok.slice(0, 16) : null, dir, pow: num(a.pow, 0, 1, .6), o: Array.isArray(a.o) ? [num(a.o[0], -3.2, 3.2, 2.6), num(a.o[1], -2, 2, 1.4)] : null };
@@ -158,7 +163,7 @@ GAMES.yacht = {
       S.turn = (S.turn + 1) % S.n;
       if (S.turn === S.first) S.round++;
       if (S.round > 12) S.over = true;
-      S.left = 3; S.rolled = false; S.keep = [false, false, false, false, false];
+      S.left = 3; S.rolled = false; S.keep = [false, false, false, false, false]; S.rollAt = 0;
       S._pause = 650; return ev;
     }
     return false;
@@ -237,7 +242,7 @@ GAMES.yacht.render = function (V) {
   const head = `<tr class="yh"><th class="yc"><b>${Math.min(12, V.round)}</b>/12</th>${V.P.map((p, i) => `<th class="${i === cur && !V.over ? 'cur' : ''}" data-seat="${i}">${img(p.av)}<span>${esc(p.name)}</span></th>`).join('')}</tr>`;
   const pips = [0, 1, 2].map(k => `<i class="${k < 3 - V.left ? 'used' : ''}"></i>`).join('');
   const who = V.over ? '게임 끝!' : `${esc(V.P[cur].name)}${myTurn ? ' (나)' : ''}`;
-  const table = `<div class="yt n${V.n}"><div class="yt-tray" id="yt-host"><div class="yt-info"><span class="yt-who">${img(V.P[cur].av)}${who}</span><span class="yt-pips" title="굴림">${pips}</span></div><div class="yt-shelf-lb">보관</div></div>
+  const table = `<div class="yt n${V.n}"><div class="yt-tray" id="yt-host" data-keep="yt-host"><div class="yt-info"><span class="yt-who">${img(V.P[cur].av)}${who}</span><span class="yt-pips" title="굴림">${pips}</span></div><div class="yt-shelf-lb">보관</div></div>
     <div class="yt-sheet"><table>${head}${rows}</table></div></div>`;
   let bar = '';
   if (V.over) bar = '';

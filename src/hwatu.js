@@ -26,7 +26,12 @@ function hwNewDeck() {
   }
   return d;
 }
-const hwName = c => `${c.m}월 ${c.k === 'p' && c.v === 2 ? '쌍피' : c.k === 't' ? ({ hong: '홍단', cheong: '청단', cho: '초단', bi: '띠' })[c.set] : HW_KIND[c.k]}`;
+/* 보너스패(조커): 한게임식 — 맞고(2인) 쌍피·쓰리피 1장씩, 고스톱(3인 이상) 쌍피 2장 + 쓰리피 1장
+   · 손에서 내면 바로 내 것 + 상대 피 1장씩 받고, 더미에서 한 장 가져와 한 번 더 냄
+   · 더미에서 뒤집히면 내가 낸 패 위에 얹고 한 장 더 뒤집음 (낸 패를 먹으면 같이 먹고, 뻑이면 묶여서 바닥에 남음)
+   · 처음 바닥에 깔리면 선이 가져가고 더미에서 채움 */
+function hwBonusCards(n) { return (n <= 2 ? [2, 3] : [2, 2, 3]).map(v => ({ id: cardId(), m: 0, k: 'p', v, bonus: 1 })); }
+const hwName = c => c.bonus ? `보너스 ${c.v === 3 ? '쓰리피' : '쌍피'}` : `${c.m}월 ${c.k === 'p' && c.v === 2 ? '쌍피' : c.k === 't' ? ({ hong: '홍단', cheong: '청단', cho: '초단', bi: '띠' })[c.set] : HW_KIND[c.k]}`;
 
 /* 실제 화투 그림: Louie Mantia의 하나후다 덱(위키백과) · dotty-dev 색 보정판, CC BY-SA 4.0
    한국 화투는 11월 = 오동(일본 12월), 12월 = 비(일본 11월) */
@@ -45,6 +50,7 @@ function HW(c, size = 'm', o = {}) {
   const cls = `hw ${size}${o.cls ? ' ' + o.cls : ''}`;
   if (!c || o.down) return `<div class="${cls} back"${at}><i></i></div>`;
   if (c.dummy) return `<div class="${cls} bombd"${at}><span>${img('1f4a3')}</span><small>폭탄</small></div>`;
+  if (c.bonus) return `<div class="${cls} bonus v${c.v}"${at}><span class="bn-top">BONUS</span><span class="bn-v">${c.v}</span><span class="bn-t">${c.v === 3 ? '쓰리피' : '쌍피'}</span><span class="bn-star">★</span></div>`;
   if (typeof HW_IMG !== 'undefined' && HW_IMG[hwArt(c)]) {
     const mark = c.k === 'g' ? '<b class="hw-gw">光</b>' : c.k === 'p' && c.v === 2 ? '<b class="hw-ss">쌍</b>' : c.gj ? '<b class="hw-gj">국</b>' : c.bird ? '<b class="hw-bird">새</b>' : '';
     return `<div class="${cls} art k-${c.k} hwa-${hwArt(c)}"${at}><em>${c.m}</em>${mark}</div>`;
@@ -95,7 +101,7 @@ function makeHwatu(cfg) {
     setup(P, o) {
       const n = P.length, R = HW_SETS[Math.min(3, n)];
       for (let tries = 0; tries < 50; tries++) {
-        const deck = RNG.shuffle(hwNewDeck()), hands = [], floor = [];
+        const deck = RNG.shuffle(hwNewDeck().concat(hwBonusCards(n))), hands = [], floor = [];
         for (let i = 0; i < n; i++) hands.push(deck.splice(0, R.hand));
         floor.push(...deck.splice(0, R.floor));
         // 바닥에 같은 달 4장이 깔리면 다시 섞음
@@ -105,7 +111,7 @@ function makeHwatu(cfg) {
         const S = { n, rule: R, deck, hands, floor, cap: hands.map(() => []), turn: sun, sun, phase: 'play', pend: null, go: hands.map(() => 0), goAt: hands.map(() => 0),
           shake: hands.map(() => 0), ppeok: [], ppeokN: hands.map(() => 0), over: false, winner: -1, nagari: false, carry: o.carry || 1,
           last: null, mark: null, limbo: [], lv: P.map(p => p.level ?? 1), names: P.map(p => p.name), firstTurn: true, instant: null, gj: hands.map(() => null),
-          out: hands.map(() => false), sold: hands.map(() => 0), soldCards: hands.map(() => []), sitCards: [], human: P.map(p => p.kind !== 'ai'), wish: hands.map(() => null) };
+          out: hands.map(() => false), sold: hands.map(() => 0), soldCards: hands.map(() => []), sitCards: [], human: P.map(p => p.kind !== 'ai'), wish: hands.map(() => null), bon: {}, mission: hwPickMission() };
         if (sun < 0) { // 첫 판: 엎어 둔 패를 한 장씩 뽑아 선을 정함 (밤일낮장)
           const h = new Date().getHours(), day = h >= 6 && h < 18, cards = RNG.shuffle(hwNewDeck()).slice(0, Math.max(6, n + 3));
           S.phase = 'sunpick'; S.turn = 0; S.spick = { cards, by: cards.map(() => -1), q: P.map((_, i) => i), day, win: -1 };
@@ -122,13 +128,24 @@ function makeHwatu(cfg) {
     chong(S, ev) {
       for (let i = 0; i < S.n; i++) {
         if (S.out[i]) continue;
-        const hm = {}; S.hands[i].forEach(c => hm[c.m] = (hm[c.m] || 0) + 1);
+        const hm = {}; S.hands[i].forEach(c => { if (!c.bonus && !c.dummy) hm[c.m] = (hm[c.m] || 0) + 1; });
         if (Object.values(hm).some(v => v === 4)) { S.instant = { seat: i, why: '총통', pts: S.rule.chongtong }; S.over = true; S.winner = i; ev.push({ t: 'banner', x: `${S.names[i]} 총통!`, c: 'good' }); return; }
       }
     },
     /** 선이 정해진 뒤: 4~5명이면 광 팔기, 아니면 바로 시작 */
+    /** 처음 바닥에 깔린 보너스패는 선이 가져가고, 빈자리는 더미에서 채움 */
+    floorBonus(S, ev) {
+      const got = [];
+      for (let g = 0; g < 12; g++) {
+        const b = S.floor.filter(c => c.bonus); if (!b.length) break;
+        S.floor = S.floor.filter(c => !c.bonus); got.push(...b);
+        b.forEach(() => { const d = S.deck.shift(); if (d) S.floor.push(d); });
+      }
+      if (got.length && S.sun >= 0) { S.cap[S.sun].push(...got); ev.push({ t: 'toast', x: `바닥에 깔린 보너스패 ${got.length}장은 선(${S.names[S.sun]})이 가져가요` }, { t: 'float', s: S.sun, x: `보너스 +${got.reduce((a, c) => a + c.v, 0)}피`, c: 'good' }); }
+    },
     begin(S, ev) {
       S.turn = S.sun;
+      this.floorBonus(S, ev);
       if (S.n > 3) { S.phase = 'sell'; S.wish = S.out.map(() => null); ev.push({ t: 'toast', x: `${S.n}명이라 ${S.n - 3}명은 광을 팔고 쉬어요 · 각자 골라요` }); return; }
       S.phase = 'play'; this.chong(S, ev);
     },
@@ -241,6 +258,16 @@ function makeHwatu(cfg) {
       if (a.t !== 'play') return false;
       const hand = S.hands[seat], c = hand.find(x => x.id === a.id); if (!c) return false;
       S.firstTurn = false;
+      if (c.bonus) { // 보너스패: 바로 내 것 + 피 1장씩 받기 → 더미에서 한 장 가져와 한 번 더 냄 (차례 그대로)
+        S.hands[seat] = hand.filter(x => x.id !== c.id);
+        this.capture(S, seat, [c]);
+        ev.push({ t: 'fx', k: 'small', x: `보너스 ${c.v === 3 ? '쓰리피' : '쌍피'}!`, e: '1f0cf' }, { t: 'say', s: seat, x: '보너스!' });
+        this.steal(S, seat, 1, ev);
+        const d = S.deck.shift(); S.flipped = null;
+        if (d) { S.hands[seat].push(d); ev.push({ t: 'float', s: seat, x: '한 장 더!', c: 'good' }); }
+        if (!S.hands[seat].length) this.endTurn(S, seat, ev);
+        return ev;
+      }
       if (c.dummy) { // 폭탄 카드: 손패 대신 더미만 뒤집기
         S.hands[seat] = hand.filter(x => x.id !== c.id);
         ev.push({ t: 'float', s: seat, x: '폭탄 카드', c: 'good' });
@@ -276,7 +303,13 @@ function makeHwatu(cfg) {
     /** 고를 필요가 있는지: 두 장 가치가 같으면 아무거나 */
     pickOpts(fm) { const [a, b] = fm; return hwVal1(a) === hwVal1(b) && a.k === b.k ? [a] : fm; },
     flip(S, seat, ev) {
-      const st = S.step, D = S.deck.shift();
+      const st = S.step; let D = S.deck.shift();
+      while (D && D.bonus) { // 뒤집은 보너스패: 낸 패 위에 얹고(낸 패가 없으면 바로 내 것) 한 장 더 뒤집기
+        if (st.c && (st.kind === 'placed' || st.kind === 'pair' || st.kind === 'pick')) (S.bon[st.c.id] = S.bon[st.c.id] || []).push(D);
+        else this.capture(S, seat, [D]);
+        ev.push({ t: 'fx', k: 'small', x: `보너스 ${D.v === 3 ? '쓰리피' : '쌍피'}!`, e: '1f0cf' }, { t: 'float', s: seat, x: '한 장 더 뒤집기', c: 'good' });
+        D = S.deck.shift();
+      }
       if (!D) { // 더미가 다 떨어짐: 낸 패만 처리
         if (st.kind === 'pair' || st.kind === 'pick') { S.floor = S.floor.filter(x => x.id !== st.f.id); this.capture(S, seat, [st.c, st.f]); }
         return this.after(S, seat, ev);
@@ -341,6 +374,7 @@ function makeHwatu(cfg) {
     },
     canGo(S) { return this.anyMoves(S); },
     capture(S, seat, cards) {
+      if (S.bon) { const extra = []; for (const c of cards) if (S.bon[c.id]) { extra.push(...S.bon[c.id]); delete S.bon[c.id]; } if (extra.length) cards = cards.concat(extra); } // 얹혀 있던 보너스패도 같이
       const before = S._sim ? null : new Set(hwScoreS(S, seat).parts.map(p => p[0].replace(/ \d+장/, '')));
       S.cap[seat].push(...cards); S.last = { seat, ids: cards.map(c => c.id) };
       if (S._sim) return;
@@ -376,6 +410,7 @@ function makeHwatu(cfg) {
         if (g >= 3) { mult *= Math.pow(2, g - 2); L.push(`${g}고 ×${Math.pow(2, g - 2)}`); }
         if (S.shake[w]) { mult *= Math.pow(2, S.shake[w]); L.push(`흔들기·폭탄 ×${Math.pow(2, S.shake[w])}`); }
         if (sw.yeol >= 7) { mult *= 2; L.push('멍따 ×2'); }
+        if (S.mission && hwMissionOk(S.mission, S.cap[w], sw.gjAsPi)) { mult *= S.mission.x; L.push(`미션 ${S.mission.n} ×${S.mission.x}`); }
         lines.unshift(...L);
       }
       if (S.carry > 1) lines.push(`나가리 이월 ×${S.carry}`);
@@ -411,7 +446,9 @@ function makeHwatu(cfg) {
         deckN: S.deck.length, cap: S.cap, turn: pre ? (P.q.length ? P.q[0] : P.win) : sell ? S.sun : S.turn, phase: S.phase,
         pick: S.phase === 'pick' && S.turn === seat ? S.pend.opts : null, go: S.go, shake: S.shake, ppeok: S.ppeok, ppeokN: S.ppeokN, over: S.over, winner: S.winner,
         mark: S.mark, limbo: S.limbo, target: S.rule.target, sc: S.cap.map((c, i) => hwScoreS(S, i)), gj: S.gj.slice(), gjOpt: S.phase === 'gj' && S.turn === seat ? [hwScoreWith(S.cap[seat], false).total, hwScoreWith(S.cap[seat], true).total] : null,
-        carry: S.carry, sun: S.sun, out: S.out.slice(), sold: S.sold.slice(), soldCards: S.soldCards };
+        carry: S.carry, sun: S.sun, out: S.out.slice(), sold: S.sold.slice(), soldCards: S.soldCards, bon: S.bon || {},
+        mission: S.mission || null, misMine: !!(S.mission && S.cap[seat] && hwMissionOk(S.mission, S.cap[seat], hwScoreS(S, seat).gjAsPi)),
+        goInfo: S.phase === 'go' && S.turn === seat ? (() => { try { const st = this.settle(Object.assign({}, S, { over: true, winner: seat, nagari: false })); return { stop: st.pts[seat], mult: Math.round(st.pts[seat] / Math.max(1, st.base) / Math.max(1, S.out.filter((o, i) => !o && i !== seat).length)) }; } catch (e) { return null; } })() : null };
     },
   };
   return H;
@@ -428,7 +465,7 @@ function hwSellAi(S, seat, lv) {
 }
 
 /* ---------- AI ---------- */
-function hwVal1(c) { return c.k === 'g' ? 6 : c.k === 'y' ? (c.bird ? 4 : c.gj ? 3 : 2.4) : c.k === 't' ? (c.set === 'bi' ? 1.6 : 2.6) : c.v === 2 ? 2.4 : 1.2; }
+function hwVal1(c) { return c.bonus ? 1.6 + c.v : c.k === 'g' ? 6 : c.k === 'y' ? (c.bird ? 4 : c.gj ? 3 : 2.4) : c.k === 't' ? (c.set === 'bi' ? 1.6 : 2.6) : c.v === 2 ? 2.4 : 1.2; }
 /** 이 패들을 내가 가져갈 때 가치 (내가 모은 것·상대가 노리는 것 반영) */
 function hwGain(cards, mine, opps, lv) {
   let v = 0;
@@ -453,6 +490,7 @@ function hwGain(cards, mine, opps, lv) {
 function hwAi(H, S, seat, pr, lv) {
   const mine = S.cap[seat], opps = S.cap.filter((_, i) => i !== seat && !S.out[i]), hand = S.hands[seat], real = hand.filter(c => !c.dummy), dummy = hand.find(c => c.dummy);
   const nAct = S.out.filter(x => !x).length;
+  if (pr.type === 'play') { const bc = real.find(c => c.bonus); if (bc) return { t: 'play', id: bc.id }; } // 보너스패는 공짜라 먼저 냄
   if (pr.type === 'pick') { const opts = S.pend.opts; if (lv === 0) return { t: 'pick', id: RNG.pick(opts).id }; return { t: 'pick', id: opts.slice().sort((a, b) => hwGain([b], mine, opps, lv) - hwGain([a], mine, opps, lv))[0].id }; }
   if (pr.type === 'go') {
     const my = hwScore(mine), left = hand.length, cfg = S.rule;
@@ -578,7 +616,45 @@ function hwCapHTML(cards, size, sc, got) {
   return `<div class="hw-cap">${row('g', '광', grp('g'))}${row('y', '열', grp('y'))}${row('t', '띠', grp('t'))}${row('p', '피', grp('p'))}</div>`;
 }
 const hwSortHand = h => h.slice().sort((a, b) => (a.dummy ? 99 : a.m) - (b.dummy ? 99 : b.m) || 'gytp'.indexOf(a.k) - 'gytp'.indexOf(b.k));
-/** 판 그리기. st가 있으면 연출 중간 장면(누를 수 없음): { actor, msg } */
+/* ---------- 판 미션 (피망·한게임식 '특급 미션'): 이긴 사람이 조건을 채웠으면 점수 배수 ---------- */
+const HW_MISSIONS = [
+  { k: 'free', n: '무조건', x: 2 }, { k: 'hong', n: '홍단', x: 2 }, { k: 'cheong', n: '청단', x: 2 }, { k: 'cho', n: '초단', x: 2 },
+  { k: 'godori', n: '고도리', x: 2 }, { k: 'gw', n: '광 3장', x: 2 }, { k: 'month', n: '', x: 3 }, { k: 'pi', n: '피 15장', x: 2 },
+];
+function hwPickMission() { if (RNG.chance(.3)) return null; const m = Object.assign({}, RNG.pick(HW_MISSIONS)); if (m.k === 'month') { m.m = RNG.int(12) + 1; m.n = `${m.m}월 4장`; } return m; }
+function hwMissionOk(M, cards, gjAsPi) {
+  if (!M) return false;
+  switch (M.k) {
+    case 'free': return true;
+    case 'hong': case 'cheong': case 'cho': return cards.filter(c => c.k === 't' && c.set === M.k).length === 3;
+    case 'godori': return cards.filter(c => c.k === 'y' && c.bird).length === 3;
+    case 'gw': return cards.filter(c => c.k === 'g').length >= 3;
+    case 'month': return cards.filter(c => c.m === M.m).length === 4;
+    case 'pi': return hwPiCount(cards, gjAsPi) >= 15;
+  }
+  return false;
+}
+
+/* ---------- 화면: 피망 뉴맞고식 배치 ----------
+   상대는 왼쪽·오른쪽 기둥(프로필 + 먹은 패 4줄) · 가운데 초록 판(달마다 자리가 정해진 바닥 + 가운데 더미) ·
+   아래 왼쪽 큰 손패 · 그 위 내가 먹은 패 · 아래 오른쪽 점수판(1고 2고 3고)과 자동치기 */
+let HW_GEO = null;
+function gsGeo(W, H, n) {
+  W = Math.max(280, W); H = Math.max(240, H); const hs = n === 2 ? 10.8 : 7.8;
+  const land = W > H * 1.2;
+  if (land) {
+    const sw = clamp(W * .17, 118, 240), handH = H * .27, capH = H * .16, floorW = W - 2 * sw - 12, floorH = H - handH - capH - 6;
+    const hwH = Math.min(handH * .84 / 1.64, (W - sw - 20) / hs);
+    const hwF = Math.min(floorW * .085, floorH * .28 / 1.64);
+    const hwC = Math.min(capH * .78 / 1.64, floorW / 21);
+    const hwO = Math.min(sw / 5, (H - handH - 96) / (4 * 1.64 * 1.12));
+    return { W, H, n, land, sw, handH, capH, hwH, hwF, hwC, hwO };
+  }
+  const oppH = H * .23, handH = H * .16, capH = H * .1, floorH = H - oppH - handH - capH - 8;
+  return { W, H, n, land, sw: W / 2, handH, capH, oppH, hwH: Math.min(handH * .84 / 1.64, W / (hs - .2)), hwF: Math.min(W * .085, floorH * .28 / 1.64), hwC: Math.min(capH * .8 / 1.64, W * .66 / 19), hwO: Math.min((W / 2 - 60) / 6.2, oppH / (4 * 1.64 * 1.1)) };
+}
+/** 바닥 자리: 달마다 고정 (위 5 · 가운데 양옆 2 · 아래 5) */
+const GS_SLOT = [[11, 17], [30.5, 15], [50, 14], [69.5, 15], [89, 17], [11, 50], [89, 50], [11, 83], [30.5, 85], [50, 86], [69.5, 85], [89, 83]];
 function hwTable(V, ui, st) {
   const me = V.me, n = V.n, L = ui.local, live = !st;
   const myTurn = live && !!V.prompt && V.prompt.type === 'play';
@@ -587,47 +663,76 @@ function hwTable(V, ui, st) {
   const mk = live && V.mark || {}, put = new Set(mk.put || []);
   const limbo = new Set((V.limbo || []).map(c => c.id)), pickS = new Set(live && V.pick ? V.pick.map(p => p.id) : []);
   const fl = V.floor.concat(V.limbo || []), byM = {}; fl.forEach(c => (byM[c.m] = byM[c.m] || []).push(c));
-  const months = Object.keys(byM).map(Number).sort((a, b) => a - b);
-  const handMs = new Set(V.hand.filter(c => !c.dummy).map(c => c.m));
+  const handMs = new Set(V.hand.filter(c => !c.dummy && !c.bonus).map(c => c.m));
+  const G = HW_GEO || gsGeo(innerWidth, innerHeight - 50, n), px = v => v.toFixed(1) + 'px';
+  const nm = i => esc(V.P[i].name);
   const sp = V.spick, canPick = live && V.prompt && V.prompt.type === 'sunpick';
-  const floorHTML = sp ? `<div class="hw-spick">${sp.cards.map((x, k) => x.by >= 0 ? `<div class="sp-c${sp.win === x.by ? ' win' : ''}">${HW(x.c, 'f')}<small>${esc(V.P[x.by].name)}</small></div>` : `<div class="sp-c">${HW(null, 'f', { act: canPick ? { t: 'sunpick', k } : null, cls: canPick ? 'pickable' : '' })}<small>&nbsp;</small></div>`).join('')}</div>`
-    : V.sell ? `<div class="hf-g hide">${Array.from({ length: V.floorN }, () => HW(null, 'f')).join('')}</div>`
-    : months.map(m => `<div class="hf-g${myTurn && handMs.has(m) ? ' can' : ''}${sel && sel.m === m ? ' tgt' : ''}${V.ppeok.some(p => p.m === m) ? ' ppeok' : ''}" data-m="${m}">${byM[m].map(c => HW(c, 'f', { act: pickS.has(c.id) ? { t: 'pick', id: c.id } : null, cls: (pickS.has(c.id) ? 'pickable' : '') + (rec && rec.pick === c.id ? ' dxrec' : '') + (put.has(c.id) ? ' new' : '') + (limbo.has(c.id) ? ' limbo' : '') })).join('')}</div>`).join('');
-  const scoreBox = (i, big) => {
-    const sc = V.sc[i], b = [V.go[i] ? `<i class="badge gold">${V.go[i]}고</i>` : '', V.shake[i] ? `<i class="badge red">×${Math.pow(2, V.shake[i])}</i>` : '', V.ppeokN && V.ppeokN[i] ? `<i class="badge pink">뻑${V.ppeokN[i]}</i>` : ''].join('');
-    return `<div class="hw-sc${big ? ' big' : ''}${sc.total >= V.target ? ' hot' : ''}"><b>${sc.total}</b><small>점</small>${b}</div>`;
-  };
-  const turnOf = st ? st.actor : V.sell ? -1 : V.turn;
-  const soldTxt = i => V.sold[i] ? `광 ${V.sold[i]}장 팔기` : '쉬는 중';
-  const oppSeat = i => {
-    if (V.out[i]) return `<div class="hw-opp out" data-seat="${i}"><div class="hw-who"><span class="av">${img(V.P[i].av)}</span><span class="nm">${esc(V.P[i].name)}</span></div><div class="hw-sold"><small>${soldTxt(i)}</small>${V.soldCards[i].map(c => HW(c, 'c')).join('')}</div></div>`;
-    const xray = live && V.dxm && V.dxm.hands && V.dxm.hands[i] ? `<div class="hw-xray">${hwSortHand(V.dxm.hands[i]).map(c => HW(c, 'c', { cls: 'xray' })).join('')}</div>` : '';
-    return `<div class="hw-opp${turnOf === i && !V.over ? ' turn' : ''}${V.sun === i ? ' sun' : ''}" data-seat="${i}"><div class="hw-who"><span class="av">${img(V.P[i].av)}</span><span class="nm">${esc(V.P[i].name)}</span><span class="hn">${HW(null, 'c')}×${V.handN[i]}</span>${V.sell && i !== V.sun ? `<small class="hw-wish${V.wish[i] ? ' on' : ''}">${V.wish[i] ? '정함' : '고민 중'}</small>` : ''}</div>${scoreBox(i)}<div class="hw-oc">${xray}${hwCapHTML(V.cap[i], 'c', V.sc[i], mk.seat === i ? mk.got : null)}</div></div>`;
-  };
-  const opps = others(V, n).map(oppSeat).join('');
-  const hand = V.out[me] ? `<div class="hw-sitme">${V.soldCards[me].map(c => HW(c, 'f')).join('')}<span>${V.sold[me] ? `광 ${V.sold[me]}장을 팔았어요 · 구경 중` : '이번 판은 쉬어요 · 구경 중'}</span></div>`
-    : hwSortHand(V.hand).map(c => {
-      const recC = rec && rec.t === 'play' && rec.id === c.id;
-      return HW(c, 'h', { ui: myTurn ? 'sel:' + c.id : null, cls: `${!c.dummy && V.floor.some(f => f.m === c.m) ? 'match' : ''}${sel && sel.id === c.id ? ' sel' : ''}${recC ? ' dxrec' : ''}` });
-    }).join('');
-  const myS = V.sc[me], nm = i => esc(V.P[i].name);
-  let msg;
+  // 바닥
+  let floorIn;
+  if (sp) floorIn = `<div class="hw-spick gs-spick">${sp.cards.map((x, k) => x.by >= 0 ? `<div class="sp-c${sp.win === x.by ? ' win' : ''}">${HW(x.c, 'f')}<small>${nm(x.by)}</small></div>` : `<div class="sp-c">${HW(null, 'f', { act: canPick ? { t: 'sunpick', k } : null, cls: canPick ? 'pickable' : '' })}<small>&nbsp;</small></div>`).join('')}</div>`;
+  else floorIn = Object.keys(byM).map(Number).sort((a, b) => a - b).map(m => {
+    const [x, y] = GS_SLOT[(m - 1 + 12) % 12];
+    return `<div class="hf-g gs-slot${myTurn && handMs.has(m) ? ' can' : ''}${sel && sel.m === m ? ' tgt' : ''}${V.ppeok.some(p => p.m === m) ? ' ppeok' : ''}" data-m="${m}" style="left:${x}%;top:${y}%">${byM[m].map(c => HW(c, 'f', { act: pickS.has(c.id) ? { t: 'pick', id: c.id } : null, cls: (pickS.has(c.id) ? 'pickable' : '') + (rec && rec.pick === c.id ? ' dxrec' : '') + (put.has(c.id) ? ' new' : '') + (limbo.has(c.id) ? ' limbo' : '') }) + (V.bon && V.bon[c.id] ? V.bon[c.id].map(b => HW(b, 'f', { cls: 'bon-att' })).join('') : '')).join('')}${V.ppeok.some(p => p.m === m) ? '<i class="gs-pk">뻑</i>' : ''}</div>`;
+  }).join('');
+  const turnOf = st ? st.actor : V.turn;
+  const mis = V.mission ? `<div class="gs-mis"><small>MISSION</small><b>${esc(V.mission.n)}</b><em>×${V.mission.x}</em>${V.misMine ? '<i>달성!</i>' : ''}</div>` : '';
+  let msg = '';
   if (st) msg = st.msg;
   else if (V.over) msg = V.winner >= 0 ? `${nm(V.winner)} 승리!` : '나가리';
   else if (sp) msg = sp.win >= 0 ? `<b>${nm(sp.win)}</b> 선! (${sp.day ? '낮장: 높은 달' : '밤일: 낮은 달'})` : canPick ? `엎어 둔 패를 한 장 골라요 · ${sp.day ? '낮이라 <b>높은 달</b>' : '밤이라 <b>낮은 달</b>'}이 선` : `<b>${nm(V.turn)}</b> 뽑는 중…`;
-  else if (V.sell) msg = V.prompt ? '칠까요, 광을 팔고 쉴까요?' : `다른 사람이 정하는 중… (${V.wish.filter(Boolean).length}/${V.n - 1})`;
-  else if (V.prompt) msg = V.prompt.type === 'pick' ? '가져갈 패를 고르세요' : V.prompt.type === 'go' ? `${myS.total}점! 고? 스톱?` : V.prompt.type === 'gj' ? '국진을 어떻게 쓸까요?' : '패를 <b>끌어서</b> 바닥에 놓거나 두 번 누르세요';
-  else {
-    const last = mk.seat != null && mk.seat !== V.turn ? `${nm(mk.seat)} ${mk.got && mk.got.length ? `<b>${mk.got.length}장</b> 먹음` : '못 먹음'} · ` : '';
-    msg = `${last}<b>${nm(V.turn)}</b> 차례`;
+  else if (V.prompt) msg = V.prompt.type === 'pick' ? '가져갈 패를 고르세요' : V.prompt.type === 'play' ? '패를 <b>끌어서</b> 바닥에 놓거나 <b>두 번</b> 누르세요' : '';
+  else { const last = mk.seat != null && mk.seat !== V.turn ? `${nm(mk.seat)} ${mk.got && mk.got.length ? `<b>${mk.got.length}장</b> 먹음` : '못 먹음'} · ` : ''; msg = `${last}<b>${nm(V.turn)}</b> 차례`; }
+  const floor = `<div class="hw-mid gs-floor"><div class="gs-felt"></div>${mis}<div class="hw-deck gs-deck">${HW(null, 'f')}${HW(null, 'f')}<small>${V.deckN}</small></div>${floorIn}${msg ? `<div class="msg gs-msg">${msg}</div>` : ''}</div>`;
+  // 상대 기둥
+  const badges = i => [V.go[i] ? `<i class="gs-b go">${V.go[i]}고</i>` : '', V.shake[i] ? `<i class="gs-b sh">×${Math.pow(2, V.shake[i])}</i>` : '', V.ppeokN && V.ppeokN[i] ? `<i class="gs-b pk">뻑${V.ppeokN[i]}</i>` : ''].join('');
+  const oppCol = (i, side) => {
+    const sc = V.sc[i], xray = live && V.dxm && V.dxm.hands && V.dxm.hands[i] ? `<div class="hw-xray">${hwSortHand(V.dxm.hands[i]).map(c => HW(c, 'c', { cls: 'xray' })).join('')}</div>` : '';
+    return `<div class="gs-side ${side}"><div class="hw-opp gs-prof${turnOf === i && !V.over ? ' turn' : ''}" data-seat="${i}"><span class="av">${img(V.P[i].av)}${V.sun === i ? '<i class="gs-sun">선</i>' : ''}</span><span class="who"><b>${nm(i)}</b><span class="hn">${HW(null, 'c')}×${V.handN[i]}</span></span><span class="gs-pt${sc.total >= V.target ? ' hot' : ''}"><b>${sc.total}</b>점</span><span class="gs-bs">${badges(i)}</span></div>${xray}<div class="gs-ocap">${hwCapHTML(V.cap[i], 'c', sc, mk.seat === i ? mk.got : null)}</div></div>`;
+  };
+  const ops = others(V, n);
+  const left = ops.length >= 1 ? oppCol(ops[0], 'l') : '<div class="gs-side l"></div>';
+  const right = ops.length >= 2 ? oppCol(ops[1], 'r') : '<div class="gs-side r empty"></div>';
+  // 내 패 · 먹은 패 · 점수판
+  const slots = Math.max(n === 2 ? 10 : 7, V.hand.length);
+  const handCards = hwSortHand(V.hand).map(c => HW(c, 'h', { ui: myTurn ? 'sel:' + c.id : null, cls: `${!c.dummy && !c.bonus && V.floor.some(f => f.m === c.m) ? 'match' : ''}${sel && sel.id === c.id ? ' sel' : ''}${rec && rec.t === 'play' && rec.id === c.id ? ' dxrec' : ''}` }));
+  const hand = `<div class="hw-hand gs-hand">${handCards.join('')}${Array.from({ length: Math.max(0, slots - V.hand.length) }, () => '<i class="gs-empty"></i>').join('')}</div>`;
+  const myS = V.sc[me];
+  const mine = `<div class="hw-mine gs-mine${turnOf === me && !V.over ? ' turn' : ''}" data-seat="${me}">${hwCapHTML(V.cap[me], 'c', myS, mk.seat === me ? mk.got : null)}${myS.parts.length ? `<div class="hw-parts">${myS.parts.map(p => `<i>${p[0]} <b>${p[1]}</b></i>`).join('')}</div>` : ''}</div>`;
+  const goL = [1, 2, 3].map(g => `<i class="${V.go[me] >= g ? 'on' : ''}">${g}고</i>`).join('');
+  const score = `<div class="gs-score" data-seat="${me}"><div class="gs-sbox${myS.total >= V.target ? ' hot' : ''}"><b>${myS.total}</b><small>점</small></div><div class="gs-gol">${goL}</div><div class="gs-bs">${badges(me)}</div>
+    <div class="gs-me">${img(V.P[me].av)}<span>${nm(me)}${V.sun === me ? ' <i class="gs-sun">선</i>' : ''}</span></div>${live && CUR && CUR.S ? `<button class="gs-auto${L.auto ? ' on' : ''}" data-ui="auto">${img('1f504', 'ic')} 자동치기</button>` : ''}</div>`;
+  // 겹쳐 뜨는 창 (고·스톱, 국진, 내기 고르기)
+  let pop = '';
+  if (live && V.prompt) {
+    const r = rec;
+    if (V.prompt.type === 'go') {
+      const gi = V.goInfo || {};
+      pop = `<div class="gs-pop"><div class="gs-pbox"><h3>${img('26a0-fe0f', 'ic')} <b>${myS.total}점</b> 났어요!</h3><p>지금 스톱하면 <b>${gi.stop != null ? `+${gi.stop}점` : `${myS.total}점`}</b><br><small>고를 하면 1·2고 +1점, 3고부터 ×2 · 지면 고박</small></p><div class="gs-pbtn">${btn(`${V.go[me] + 1}고`, { t: 'go', go: true }, 'orange gs-go' + (r && r.t === 'go' && r.go ? ' hint' : ''), { big: true, sub: V.go[me] + 1 >= 3 ? `×${Math.pow(2, V.go[me] - 1)}` : '+1점' })}${btn('스톱', { t: 'go', go: false }, 'red gs-stop' + (r && r.t === 'go' && !r.go ? ' hint' : ''), { big: true })}</div></div></div>`;
+    } else if (V.prompt.type === 'gj') {
+      const gjc = V.cap[me].find(c => c.gj), o = V.gjOpt || [0, 0];
+      pop = `<div class="gs-pop"><div class="gs-pbox"><h3>국진(9월 술잔)</h3>${gjc ? HW(gjc, 'f') : ''}<p>열끗으로 쓸까요, 쌍피로 쓸까요?</p><div class="gs-pbtn">${btn('열끗으로', { t: 'gj', pi: false }, 'orange' + (r && r.t === 'gj' && !r.pi ? ' hint' : ''), { big: true, sub: `지금 ${o[0]}점` })}${btn('쌍피로', { t: 'gj', pi: true }, 'green' + (r && r.t === 'gj' && r.pi ? ' hint' : ''), { big: true, sub: `지금 ${o[1]}점` })}</div></div></div>`;
+    } else if (V.prompt.type === 'play' && sel) {
+      const same = sel.dummy || sel.bonus ? [] : V.hand.filter(x => !x.dummy && !x.bonus && x.m === sel.m), fm = sel.dummy || sel.bonus ? [] : V.floor.filter(x => x.m === sel.m);
+      let b = '';
+      if (sel.dummy) b = btn('폭탄 카드 쓰기', { t: 'play', id: sel.id }, 'red', { sub: '더미만 뒤집기' });
+      else if (sel.bonus) b = btn('보너스패 내기', { t: 'play', id: sel.id }, 'orange', { sub: '피 받고 한 장 더' });
+      else {
+        if (same.length === 3 && fm.length === 1) b += btn('폭탄!', { t: 'play', id: sel.id, bomb: true }, 'red' + (r && r.bomb ? ' hint' : ''), { sub: '3장 한꺼번에 · ×2' });
+        if (same.length === 3 && fm.length === 0) b += btn('흔들고 내기', { t: 'play', id: sel.id, shake: true }, 'purple' + (r && r.shake ? ' hint' : ''), { sub: '이기면 ×2' });
+        b += btn('내기', { t: 'play', id: sel.id }, 'yellow', { sub: fm.length ? `바닥 ${fm.length}장과 짝` : '바닥에 놓기' });
+      }
+      pop = `<div class="gs-selbar">${b}</div>`;
+    }
   }
-  const mine = V.out[me] ? `<div class="hw-mine out" data-seat="${me}"><span class="av">${img(V.P[me].av)}</span><b class="hw-outme">${soldTxt(me)}</b></div>`
-    : `<div class="hw-mine${turnOf === me && !V.over ? ' turn' : ''}" data-seat="${me}">${scoreBox(me, true)}${hwCapHTML(V.cap[me], 'c', myS, mk.seat === me ? mk.got : null)}${myS.parts.length ? `<div class="hw-parts">${myS.parts.map(p => `<i>${p[0]} <b>${p[1]}</b></i>`).join('')}</div>` : ''}</div>`;
-  return `<div class="hw-wrap n${n}${st ? ' anim' : ''}">
-    <div class="hw-opps${n >= 4 ? ' many' : ''}">${opps}</div>
-    <div class="hw-mid"><div class="hw-deck">${HW(null, 'f')}<small>${V.deckN}</small></div><div class="hw-floor">${floorHTML || '<span class="hw-empty">바닥이 비었어요</span>'}</div><div class="msg">${msg}</div></div>
-    ${mine}
-    <div class="hw-hand" style="--hn:${Math.max(7, V.hand.length)}">${hand}</div></div>`;
+  const dx = live && V.dxm && V.prompt ? `<div class="gs-dxm">${hwDxmBox(V)}</div>` : '';
+  const style = `--hwH:${px(G.hwH)};--hwF:${px(G.hwF)};--hwC:${px(G.hwC)};--hwO:${px(G.hwO)};--sw:${px(G.sw)};--handH:${px(G.handH)};--capH:${px(G.capH)}${G.oppH ? `;--oppH:${px(G.oppH)}` : ''}`;
+  return `<div class="hw-wrap gs n${n}${G.land ? ' land' : ' port'}${st ? ' anim' : ''}" style="${style}">${left}${right}${floor}${mine}${score}${hand}${pop}${dx}</div>`;
+}
+function hwRender(H, V, ui) {
+  const L = ui.local;
+  if (L.animT) { L.animT.forEach(clearTimeout); L.animT = null; const r = L.animRest; L.animRest = null; if (r && r.length) setTimeout(() => showEvents(r, V), 0); }
+  L.rects = hwMeasure(L);
+  return { table: hwTable(V, ui, null), bar: '' };
 }
 /** 지금 화면 카드들의 자리 (다음 장면에서 날아오는 출발점) */
 function hwMeasure(L) {
@@ -694,39 +799,6 @@ function hwSeq(V, ui, e, rest) {
     L.animT = null; L.animRest = null; hwBindDrag(V, ui); if (rest.length) showEvents(rest, V);
   });
 }
-function hwRender(H, V, ui) {
-  const me = V.me, L = ui.local;
-  if (L.animT) { L.animT.forEach(clearTimeout); L.animT = null; const r = L.animRest; L.animRest = null; if (r && r.length) setTimeout(() => showEvents(r, V), 0); }
-  L.rects = hwMeasure(L);
-  const table = hwTable(V, ui, null);
-  const D = V.dxm, rec = D && D.rec, myS = V.sc[me];
-  const sel = V.prompt && V.prompt.type === 'play' && L.sel && V.hand.find(c => c.id === L.sel);
-  let bar = '';
-  const dx = hwDxmBox(V);
-  if (V.prompt && V.prompt.type === 'sunpick') bar = `<div class="hint-line">바닥에 엎어 둔 패를 <b>한 장</b> 눌러 뽑아요<br><small>${V.spick.day ? '낮이라 높은 달(12월)' : '밤이라 낮은 달(1월)'}이 선 · 같은 달이면 광 > 열끗 > 띠 > 피</small></div>`;
-  else if (V.prompt && V.prompt.type === 'sell') {
-    const g = V.hand.filter(c => c.k === 'g').length, r = rec && rec.t === 'sell';
-    bar = dx + `<div class="hint-line">${V.n}명이라 <b>${V.n - 3}명</b>은 쉬어요<br><small>쉬고 싶은 사람이 많으면 사람 먼저, 모자라면 AI부터 쉬어요</small></div>` + btn('칠게요', { t: 'sell', out: false }, 'yellow' + (r && !rec.out ? ' hint' : ''), { big: true, sub: '이번 판 참가' }) + btn(g ? '광 팔기' : '쉬기', { t: 'sell', out: true }, 'orange' + (r && rec.out ? ' hint' : ''), { big: true, sub: g ? `광 ${g}장 × 2명 = +${g * 2}점` : '광이 없어 그냥 쉬어요' });
-  } else if (V.prompt && V.prompt.type === 'gj') {
-    const gjc = V.cap[me].find(c => c.gj), o = V.gjOpt || [0, 0], r = rec && rec.t === 'gj';
-    bar = dx + `<div class="hint-line">${gjc ? HW(gjc, 'f') : ''}<br><b>국진</b>(9월 술잔)을 어떻게 쓸까요?</div>` + btn('열끗으로', { t: 'gj', pi: false }, 'orange' + (r && !rec.pi ? ' hint' : ''), { big: true, sub: `지금 ${o[0]}점` }) + btn('쌍피로', { t: 'gj', pi: true }, 'green' + (r && rec.pi ? ' hint' : ''), { big: true, sub: `지금 ${o[1]}점` });
-  } else if (V.prompt && V.prompt.type === 'go') {
-    const r = rec && rec.t === 'go';
-    bar = dx + btn('고!', { t: 'go', go: true }, 'pink' + (r && rec.go ? ' hint' : ''), { big: true, sub: `${V.go[me] + 1}고` }) + btn('스톱', { t: 'go', go: false }, 'yellow' + (r && !rec.go ? ' hint' : ''), { big: true, sub: `${myS.total}점으로 끝내기` });
-  } else if (V.prompt && V.prompt.type === 'pick') bar = dx + `<div class="hint-line">바닥에서 <b>가져갈 패</b>를 누르세요</div>` + V.pick.map(c => btn(hwName(c), { t: 'pick', id: c.id }, 'white' + (rec && rec.pick === c.id ? ' hint' : ''))).join('');
-  else if (V.prompt && V.prompt.type === 'play') {
-    if (sel && sel.dummy) bar += `<div class="hint-line"><b>폭탄 카드</b>: 손패를 아끼고 더미만 뒤집어요</div>` + btn('폭탄 카드 쓰기', { t: 'play', id: sel.id }, 'red', { big: true });
-    else if (sel) {
-      const same = V.hand.filter(x => !x.dummy && x.m === sel.m), fm = V.floor.filter(x => x.m === sel.m);
-      bar += `<div class="hint-line">${hwName(sel)} ${fm.length ? `→ 바닥 ${fm.length}장과 짝` : '→ 바닥에 놓기'}</div>`;
-      if (same.length === 3 && fm.length === 1) bar += btn('폭탄!', { t: 'play', id: sel.id, bomb: true }, 'red' + (rec && rec.bomb ? ' hint' : ''), { sub: '3장 한꺼번에 · ×2' });
-      if (same.length === 3 && fm.length === 0) bar += btn('흔들고 내기', { t: 'play', id: sel.id, shake: true }, 'purple' + (rec && rec.shake ? ' hint' : ''), { sub: '점수 ×2' });
-      bar += btn('내기', { t: 'play', id: sel.id }, 'yellow', { big: true });
-    } else bar += `<div class="hint-line">패를 <b>끌어서 바닥에</b> 놓거나<br>눌러 고르고 <b>한 번 더</b> 누르면 내요${V.hand.some(c => c.dummy) ? '<br><b>폭탄 카드</b>는 아무 때나 써요' : ''}</div>`;
-    bar = dx + bar;
-  } else bar = `<div class="hint-line">${V.out[me] && !V.over ? '구경 중… ' : ''}${waitMsg(V)}</div>`;
-  return { table, bar };
-}
 function hwDxmBox(V) {
   const d = V.dxm; if (!d || !V.prompt) return '';
   let h = d.next ? `다음 더미: <b>${hwName(d.next)}</b><br>` : '';
@@ -740,9 +812,10 @@ function hwDxmBox(V) {
   return dxmBox(d, h);
 }
 function hwOnUi(H, n, t, ui, V) {
+  if (n === 'auto') { ui.local.auto = !ui.local.auto; Sound.play('click'); UI.toast(ui.local.auto ? '자동치기 켬: AI가 대신 쳐요' : '자동치기 끔'); ui.rerender(); return; }
   if (n.startsWith('sel:')) {
     const id = n.slice(4), c = V.hand.find(x => x.id === id); if (!c) return;
-    const same = c.dummy ? [] : V.hand.filter(x => !x.dummy && x.m === c.m), fm = c.dummy ? [] : V.floor.filter(x => x.m === c.m);
+    const same = c.dummy || c.bonus ? [] : V.hand.filter(x => !x.dummy && x.m === c.m), fm = c.dummy || c.bonus ? [] : V.floor.filter(x => x.m === c.m);
     const special = same.length === 3 && fm.length <= 1;
     if (ui.local.sel === id && !special) { ui.local.sel = null; Sound.play('card'); ui.send({ t: 'play', id }); return; }
     if (ui.local.sel === id && special) return;
@@ -760,7 +833,7 @@ function hwBindDrag(V, ui) {
       if (e.button > 0) return;
       const id = card.dataset.cid, c = V.hand.find(x => x.id === id); if (!c) return;
       const r = card.getBoundingClientRect(), x0 = e.clientX, y0 = e.clientY; let ghost = null, moved = false;
-      const grp = c.dummy ? null : document.querySelector(`#table .hf-g[data-m="${c.m}"]`), floor = document.querySelector('#table .hw-mid');
+      const grp = c.dummy || c.bonus ? null : document.querySelector(`#table .hf-g[data-m="${c.m}"]`), floor = document.querySelector('#table .hw-mid');
       const over = ev => ev.clientY < hand.getBoundingClientRect().top - 6;
       const mv = ev => {
         if (!moved && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 9) return;
@@ -775,7 +848,7 @@ function hwBindDrag(V, ui) {
         const gr = ghost ? ghost.getBoundingClientRect() : null;
         if (ghost) ghost.remove(); card.classList.remove('dragging'); if (grp) grp.classList.remove('tgt'); if (floor) floor.classList.remove('drop');
         if (ev.type === 'pointercancel' || !over(ev)) return;
-        const same = c.dummy ? [] : V.hand.filter(x => !x.dummy && x.m === c.m), fm = c.dummy ? [] : V.floor.filter(x => x.m === c.m);
+        const same = c.dummy || c.bonus ? [] : V.hand.filter(x => !x.dummy && x.m === c.m), fm = c.dummy || c.bonus ? [] : V.floor.filter(x => x.m === c.m);
         if (same.length === 3 && fm.length <= 1) { ui.local.sel = id; Sound.play('click'); ui.rerender(); UI.toast('흔들기·폭탄을 고를 수 있어요'); return; }
         ui.local.sel = null; if (gr && gr.width) ui.local.dropAt = { id, r: { x: gr.left, y: gr.top, w: gr.width, h: gr.height } };
         ui.send({ t: 'play', id });
@@ -786,15 +859,20 @@ function hwBindDrag(V, ui) {
 }
 
 /* ---------- 두 게임 등록 ---------- */
-GAMES.gostop = makeHwatu({ id: 'gostop', name: '고스톱', icon: '1f3b4', color: 'red', tag: '2~5인 · 화투', minP: 2, maxP: 5, goal: '먼저 3점(2인은 7점) 내고 스톱' });
+GAMES.gostop = makeHwatu({ id: 'gostop', name: '고스톱', icon: '1f3b4', color: 'red', tag: '2~3인 · 화투', minP: 2, maxP: 3, goal: '먼저 3점(2인은 7점) 내고 스톱' });
 GAMES.matgo = makeHwatu({ id: 'matgo', name: '맞고', icon: '1f3b4', color: 'orange', tag: '2인 · 화투', minP: 2, maxP: 2, goal: '먼저 7점 내고 스톱' });
 for (const id of ['gostop', 'matgo']) {
   const H = GAMES[id];
   H.render = (V, ui) => hwRender(H, V, ui);
+  H.noBar = true;
   H.onUi = (n, t, ui, V) => hwOnUi(H, n, t, ui, V);
   H.dxm = (S, me, pr) => hwDxm(H, S, me, pr);
   H.afterRender = (V, ui, ev) => {
     if (!V.prompt || V.prompt.type !== 'play') ui.local.sel = null;
+    const tb = document.getElementById('table');
+    if (tb) { const r = tb.getBoundingClientRect(); if (r.width && (!HW_GEO || HW_GEO.n !== V.n || Math.abs(HW_GEO.W - r.width) > 1 || Math.abs(HW_GEO.H - r.height) > 1)) { HW_GEO = gsGeo(r.width, r.height, V.n); setTimeout(() => ui.rerender(), 0); } }
+    const L = ui.local; clearTimeout(L.autoT);
+    if (L.auto && V.prompt && V.prompt.type !== 'sunshow') L.autoT = setTimeout(() => { const m = CUR; if (!m || !m.S || m.ui !== ui || !m.prompt || L.animT) return; let a = null; try { a = m.G.ai(m.S, V.me, m.prompt, 1); } catch (e) { } if (a) ui.send(a); }, 900 * speedF());
     const e = ev && ev.find(x => x.t === 'hws');
     if (e && typeof document !== 'undefined' && speedF() > .1 && document.querySelector('#table .hw-wrap')) {
       const rest = ev.filter(x => x.t !== 'hws'); ev.length = 0; hwSeq(V, ui, e, rest);
