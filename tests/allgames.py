@@ -10,7 +10,8 @@ ARGS = ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshade
 IGNORE = ('GL Driver Message', 'GPU stall', 'Automatic fallback to software WebGL', 'WebGL')
 SPECS = [('yacht', 1), ('yacht', 3), ('gostop', 1), ('gostop', 2), ('matgo', 1),
          ('board', 1), ('board', 3), ('boardteam', 3), ('board2', 1), ('board2', 3), ('board2team', 3), ('yut', 1), ('yut', 3), ('yutteam', 3),
-         ('rummy', 1), ('rummy', 3), ('mahjong', 3)]
+         ('rummy', 1), ('rummy', 3), ('mahjong', 3),
+         ('ludo', 1), ('ludo', 3), ('diamond', 1), ('diamond', 5), ('domino', 1), ('domino', 3), ('mystery', 2), ('mystery', 4)]
 BOT = """() => { clearInterval(window.__bot); window.__clicks = 0; window.__bot = setInterval(() => {
   const ysc = document.querySelector('.modal.ysc'); if (ysc) { const bs = ysc.querySelectorAll('.ysc-b'); bs.length && bs[Math.floor(Math.random() * bs.length)].click(); setTimeout(() => { const ok = ysc.querySelector('.ysc-ok'); ok && ok.click(); }, 20); return; }
   const mw = document.querySelector('.modal-wrap'); if (mw) { if (!mw.querySelector('.big-num, .places') && Math.random() < .2) { const bs = mw.querySelectorAll('.m-btns .btn'); bs.length && bs[bs.length - 1].click(); } return; } // 칸 정보·규칙 창은 닫기
@@ -75,7 +76,7 @@ if __name__ == '__main__':
         b = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=ARGS)
         plan = []
         if mode in ('landscape', 'all'): plan += [(g, n, (844, 390), '?turbo', 600 if g.startswith('board') else 180, '') for g, n in SPECS]
-        if mode in ('portrait', 'all'): plan += [(g, n, (390, 844), '?turbo', 600 if g.startswith('board') else 180, '') for g, n in SPECS if (g, n) in [('yacht', 3), ('gostop', 2), ('board', 3), ('boardteam', 3), ('board2', 3), ('yut', 3), ('rummy', 3), ('mahjong', 3), ('matgo', 1)]]
+        if mode in ('portrait', 'all'): plan += [(g, n, (390, 844), '?turbo', 600 if g.startswith('board') else 180, '') for g, n in SPECS if (g, n) in [('yacht', 3), ('gostop', 2), ('board', 3), ('boardteam', 3), ('board2', 3), ('yut', 3), ('rummy', 3), ('mahjong', 3), ('matgo', 1), ('ludo', 3), ('diamond', 5), ('domino', 3), ('mystery', 4)]]
         if mode in ('slow', 'all'): plan += [('gostop', 2, (844, 390), '', 45, '_slow'), ('boardteam', 3, (844, 390), '', 45, '_slow'), ('rummy', 1, (390, 844), '', 45, '_slow')]
         for g, n, sz, q, lim, tag in plan:
             if only and g not in only: continue

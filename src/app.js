@@ -2,7 +2,7 @@
 /* =========================================================
    화면: 타이틀 · 홈 · 일반 플레이 · 스토리 · 함께하기 · 규칙서 · 설정
    ========================================================= */
-const APP_VER = '1.2.8';
+const APP_VER = '1.3.0';
 const DIFF_KO = ['쉬움', '보통', '어려움'];
 const App = { back: null };
 let DLG = null;
@@ -119,11 +119,15 @@ async function freeSetup(gid) {
     ${nOpts.length > 1 ? `<div class="field"><label>AI 상대 수</label>${seg('n', nOpts.map(x => x + '명'), 0)}</div>` : `<p class="m-note">${G.team ? 'AI 짝꿍 1명과 한 팀 · 상대 팀 AI 2명' : `AI ${nOpts[0]}명과 함께해요`}</p>`}
     ${gid === 'board' || gid === 'boardteam' ? `<div class="field"><label>게임 방식 <small>(공식 규칙)</small></label>${seg('bdm', ['기본: 끝까지', '짧은 게임', '시간 제한 45분'], 0)}</div>` : ''}
     ${gid === 'board2' || gid === 'board2team' ? `<div class="field"><label>게임 방식</label>${seg('bdm', ['기본: 끝까지', '단축(+100만)', '시간 제한 45분'], 0)}</div><div class="field"><label>건물 짓는 때 <small>(한 바퀴 돈 뒤)</small></label>${seg('b2b', ['내 차례 시작에 (설명서)', '내 땅에 섰을 때'], 0)}</div><div class="field"><label>은행에 팔 때</label>${seg('b2s', ['제값', '반값'], 0)}</div>` : ''}
+    ${gid === 'ludo' ? `<div class="field"><label>말 수</label>${seg('ldq', ['4개 (정식)', '2개 (빠른 게임)'], 0)}</div>` : ''}
+    ${gid === 'diamond' ? `<div class="field"><label>구슬 수</label>${seg('dmb', ['10개 (정식)', '6개 (빠른 게임)'], 0)}</div>` : ''}
+    ${gid === 'domino' ? `<div class="field"><label>목표 점수</label>${seg('dog', ['61점 (정식)', '35점 (빠른 게임)'], 0)}</div>` : ''}
+    ${gid === 'mystery' ? `<div class="field"><label>사건 <small>(★ = 내 최고 기록)</small></label><div class="my-pick">${[['rand', '무작위 (안 푼 사건 먼저)', '1f3b2'], ...MY_CASES.map((c, i) => [c.id, `${i + 1}. ${c.title}`, c.icon])].map(([id, t, ic]) => { const st = (Save.d.mystery || {})[id] || 0; return `<button class="${id === (cfg.myCase || 'rand') ? 'on' : ''}" data-myc="${id}">${img(ic)}<span>${esc(t)}</span>${id === 'rand' ? '' : `<i>${st ? '★'.repeat(st) : '새 사건'}</i>`}</button>`; }).join('')}</div></div>` : ''}
     <div class="field"><label>${pp ? '점당 코인' : '판돈'} <small>(${G.payout})</small></label>${seg('stake', stakes.map(fmt), 1)}</div>`;
   const v = await UI.modal({
     icon: G.icon, title: G.name, html, dismiss: false, cls: 'setup',
     buttons: [{ label: '규칙', v: 'rules', cls: 'white' }, { label: '취소', v: false, cls: 'gray' }, { label: '시작!', v: true, cls: 'yellow' }],
-    onOpen: w => bindSeg(w, (k, i) => { if (k === 'lv') cfg.lv = i; if (k === 'n') cfg.n = nOpts[i]; if (k === 'stake') cfg.stake = stakes[i]; if (k === 'bdm') cfg.bdMode = ['full', 'short', 'time'][i]; if (k === 'b2b') cfg.b2Build = ['turn', 'land'][i]; if (k === 'b2s') cfg.b2Sell = ['full', 'half'][i]; }),
+    onOpen: w => { $$('[data-myc]', w).forEach(b => b.onclick = () => { Sound.play('click'); cfg.myCase = b.dataset.myc; $$('[data-myc]', w).forEach(x => x.classList.toggle('on', x === b)); }); bindSeg(w, (k, i) => { if (k === 'lv') cfg.lv = i; if (k === 'n') cfg.n = nOpts[i]; if (k === 'stake') cfg.stake = stakes[i]; if (k === 'bdm') cfg.bdMode = ['full', 'short', 'time'][i]; if (k === 'b2b') cfg.b2Build = ['turn', 'land'][i]; if (k === 'b2s') cfg.b2Sell = ['full', 'half'][i]; if (k === 'dmb') cfg.dmBig = i === 0; if (k === 'ldq') cfg.ldQuick = i === 1; if (k === 'dog') cfg.doGoal = i === 0 ? 61 : 35; }); },
   });
   if (v === 'rules') { await UI.modal({ icon: G.icon, title: `${G.name} 규칙`, html: rulesHTML(gid), cls: 'rules-m', buttons: [{ label: '확인', v: true, cls: 'yellow' }] }); return freeSetup(gid); }
   if (!v) return;
@@ -134,7 +138,7 @@ async function playFree(gid, cfg) {
   const G = GAMES[gid], pp = !!G.perPoint, me = { name: Save.d.name, av: Save.d.av, kind: 'local' };
   const opps = pickRoster(cfg.n).map(r => ({ name: r[1], av: r[0], kind: 'ai', pers: r[2], level: cfg.lv }));
   const players = [me, ...opps];
-  const opts = { solo: true, mode: 'free', easy: cfg.lv === 0, dxm: dxmOn(), carry: cfg.carry || 1, sun: cfg.sun, bdMode: cfg.bdMode || 'full', bdMin: 45, b2Build: cfg.b2Build || 'turn', b2Sell: cfg.b2Sell || 'full' };
+  const opts = { solo: true, mode: 'free', easy: cfg.lv === 0, dxm: dxmOn(), carry: cfg.carry || 1, sun: cfg.sun, bdMode: cfg.bdMode || 'full', bdMin: 45, b2Build: cfg.b2Build || 'turn', b2Sell: cfg.b2Sell || 'full', dmBig: cfg.dmBig !== false, doGoal: cfg.doGoal || 61, ldQuick: !!cfg.ldQuick, myCase: cfg.myCase || 'rand' };
   if (!pp) Save.addCoins(-cfg.stake);
   const res = await runMatch(gid, players, opts, { onBack: m => leaveConfirm(m, pp ? '나가면 이번 판은 무효예요.' : '나가면 판돈은 돌려받지 못해요.') });
   if (!res) return scrFree();
@@ -148,7 +152,7 @@ async function playFree(gid, cfg) {
     const team = res.winTeam != null, won = team ? res.winTeam === 0 : place === 1; // 팀전: 나는 0번 자리 = 청팀
     const mult = !team && res.draw && res.scores[0] === res.scores[res.places[0]] ? 1 : won ? (team ? 2 : n) : 0;
     const pay = Math.round(cfg.stake * mult); net = pay - cfg.stake; Save.addCoins(pay);
-    title = team ? (won ? '우리 팀 승리!' : '우리 팀 패배…') : mult === 1 ? '무승부' : won ? (n === 2 ? '승리!' : '우승!') : n === 2 ? '패배…' : `${place}등…`;
+    title = res.coop ? (won ? '사건 해결!' : '미해결…') : team ? (won ? '우리 팀 승리!' : '우리 팀 패배…') : mult === 1 ? '무승부' : won ? (n === 2 ? '승리!' : '우승!') : n === 2 ? '패배…' : `${place}등…`;
   }
   if (net !== 0) Save.stat(gid, net > 0);
   if (net > 0) { Sound.play('win'); UI.confetti(); } else if (net < 0) Sound.play('lose');
@@ -163,6 +167,7 @@ async function playFree(gid, cfg) {
   scrFree();
 }
 function placesList(res, players, me = -1) {
+  if (res.coop) return ''; // 협동: 순위 없음 (결과 문구만)
   if (!res.places || players.length < 2) return res.note ? `<p class="res-note">${res.note}</p>` : '';
   return `<ol class="places${res.places.length >= 4 ? ' many' : ''}">${res.places.map((s, k) => `<li class="${s === me ? 'me' : ''}"><i>${k + 1}</i>${img(players[s].av)}<span>${esc(players[s].name)}</span>${res.fmt ? `<b>${res.fmt[s]}</b>` : res.scores ? `<b>${res.scores[s]}점</b>` : ''}</li>`).join('')}</ol>`;
 }
@@ -217,9 +222,9 @@ async function hotSetup() {
   scrTogether();
 }
 async function showPlaces(gid, res, players, me = -1) {
-  const win = res.places && res.places[0] === me;
-  if (win || me < 0) { Sound.play('win'); UI.confetti(); }
-  await UI.modal({ icon: '1f3c6', title: res.draw ? '무승부!' : res.winTeam != null ? `${res.winTeam === 0 ? '청팀' : '홍팀'} 승리!` : `${esc(players[res.places[0]].name)} 우승!`, html: placesList(res, players, me), cls: 'result', buttons: [{ label: '확인', v: true, cls: 'yellow' }] });
+  const win = res.coop ? res.success : res.places && res.places[0] === me;
+  if (win || (me < 0 && !res.coop)) { Sound.play('win'); UI.confetti(); } else if (res.coop) Sound.play('lose');
+  await UI.modal({ icon: '1f3c6', title: res.coop ? (res.success ? '사건 해결!' : '미해결…') : res.draw ? '무승부!' : res.winTeam != null ? `${res.winTeam === 0 ? '청팀' : '홍팀'} 승리!` : `${esc(players[res.places[0]].name)} 우승!`, html: res.coop ? `<p class="res-note">${res.note}</p>` : placesList(res, players, me), cls: 'result', buttons: [{ label: '확인', v: true, cls: 'yellow' }] });
 }
 
 /* ---------- 설정 ---------- */

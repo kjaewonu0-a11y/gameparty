@@ -11,7 +11,7 @@ EMO = os.path.join(ROOT, 'dl/emoji/package/assets')
 FONT = os.path.join(ROOT, 'assets/Jua-Regular.ttf')
 TEST = '--test' in sys.argv
 OUT = os.path.join(ROOT, 'dist', 'test.html' if TEST else 'index.html')
-ORDER = ['engine.js', 'dice3d.js', 'yut3d.js', 'yacht.js', 'hwatu.js', 'yut.js', 'board.js', 'rummy.js', 'mjcore.js', 'mahjong.js', 'dxm.js', 'data.js', 'story.js', 'net.js', 'app.js']
+ORDER = ['engine.js', 'dice3d.js', 'yut3d.js', 'yacht.js', 'hwatu.js', 'yut.js', 'board.js', 'rummy.js', 'ludo.js', 'diamond.js', 'domino.js', 'mysterycases.js', 'mystery.js', 'mjcore.js', 'mahjong.js', 'dxm.js', 'data.js', 'story.js', 'net.js', 'app.js']
 EXTRA = ['2753', '1f60e', '1fa99', '1f3c6', '1f62d', '1f642', '1f911', '1f4b8', '1f6aa', '1f44b', '1f52e', '1f504', '1f4f3']
 
 js = '\n'.join(open(os.path.join(SRC, f), encoding='utf-8').read() for f in ORDER)

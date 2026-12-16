@@ -35,6 +35,10 @@ const GAME_LIST = [
   { id: 'yutteam', name: '윷놀이 팀전', icon: '1f40e', color: 'purple', tag: '4인 · 2:2 팀전' },
   { id: 'rummy', name: '숫자 타일', icon: '1f522', color: 'blue', tag: '2~4인 · 러미' },
   { id: 'mahjong', name: '마작', icon: '1f004', color: 'purple', tag: '4인 · 리치 마작' },
+  { id: 'ludo', name: '루도', icon: '1f3c1', color: 'red', tag: '2~4인 · 주사위 말판' },
+  { id: 'diamond', name: '다이아몬드 게임', icon: '1f48e', color: 'blue', tag: '2~6인 · 구슬 건너뛰기' },
+  { id: 'domino', name: '도미노', icon: '1f9f1', color: 'orange', tag: '2~4인 · 숫자 타일 잇기' },
+  { id: 'mystery', name: '협동 추리', icon: '1f50d', color: 'purple', tag: '3~5인 · 모두 한 팀' },
 ];
 const gameReady = id => !!(GAMES[id] && GAMES[id].ready);
 const gameMeta = id => GAME_LIST.find(g => g.id === id);
@@ -104,6 +108,10 @@ const MAHJONG_RULES = [
   ['역 전체 목록', '<table class="rb-tbl"><tr><td>1판</td><td>리치 · 일발(리치 후 한 바퀴 안에 완성) · 멘젠 쯔모 · 탕야오 · 핑후(몸통이 모두 연속 3장 + 양쪽 대기) · 이페코(똑같은 연속 3장 두 벌) · 역패 · 해저/하저(마지막 패로 완성) · 영상개화(깡 하고 뽑은 패로 완성) · 창깡</td></tr><tr><td>2판</td><td>더블 리치(첫 차례 리치) · 치또이쯔(머리 7개) · 삼색동순(만·통·삭 같은 숫자 연속) · 일기통관(한 무늬 1~9) · 찬타(모든 묶음에 1·9·글자패) · 또이또이(몸통이 모두 같은 패 3장) · 산안커(안 부른 같은 패 3장이 3개) · 삼색동각 · 산깡쯔 · 혼노두(1·9·글자패만) · 소삼원(백발중 중 둘은 3장, 하나는 머리)</td></tr><tr><td>3판</td><td>혼일색(한 무늬 + 글자패만) · 준찬타 · 량페코</td></tr><tr><td>6판</td><td>청일색(한 무늬로만)</td></tr><tr><td>역만</td><td>국사무쌍 · 스안커 · 대삼원 · 소사희 · 대사희 · 자일색 · 청노두 · 녹일색 · 구련보등 · 스깡쯔 · 천화 · 지화</td></tr></table><p class="small">부르면(울면) 판이 1 줄어드는 역이 있어요(일기통관 · 삼색동순 · 찬타 · 혼일색 · 청일색 등).</p>'],
 ];
 const RULES = {
+  ludo: LUDO_RULES,
+  diamond: DIAMOND_RULES,
+  domino: DOMINO_RULES,
+  mystery: MYSTERY_RULES,
   mahjong: MAHJONG_RULES,
   rummy: RUMMY_RULES,
   board: BOARD_RULES,
