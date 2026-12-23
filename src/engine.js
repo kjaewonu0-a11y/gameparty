@@ -496,12 +496,22 @@ function filterEv(ev, seat) { const out = []; for (const e of ev) { if (e.t === 
  *  (말이 (0,0)에서 다시 날아오거나 카드·창의 등장 애니메이션이 매번 다시 재생되는 것을 막음)
  *  data-keep-style: 인라인 style은 새 값만 덮어씀 (JS가 넣은 transform·크기는 유지)
  *  data-live 자식(3D 캔버스 등)은 떼지 않고 그대로 둠 · data-scroll: 스크롤 위치 유지 */
+/** 다시 쓴 노드는 문서에서 잠깐 떼었다 붙이는 동안 CSS 애니메이션이 처음부터 다시 돌아서(창이 깜빡임), 돌던 자리로 되돌리고 이미 끝난 건 끝난 채로 둠 */
+const animKey = a => a.animationName + (a.effect.pseudoElement || '');
+function animRun(root) { if (!document.getAnimations) return null; const m = new Map(); for (const a of document.getAnimations()) { const t = a.animationName && a.effect && a.effect.target; if (!t || !root.contains(t)) continue; if (!m.has(t)) m.set(t, {}); m.get(t)[animKey(a)] = a.currentTime; } return m; }
+function animKeep(root, kept, run) {
+  for (const a of document.getAnimations()) {
+    const t = a.animationName && a.effect && a.effect.target; if (!t || !root.contains(t)) continue; const k = t.closest('[data-keep]'), q = kept.get(k); if (!q || (t !== k && !q.same)) continue; // 새로 생긴 노드는 그대로 재생
+    const r = run.get(t), at = r ? r[animKey(a)] : null; try { if (at != null) a.currentTime = at; else if (t !== k || q.was.includes(a.animationName)) a.finish(); } catch (e) { }
+  }
+}
 const keyHash = s => { let h = 5381; for (let i = 0; i < s.length; i++) h = (h * 33 ^ s.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
 function setKeep(root, html) {
   const old = new Map();
   root.querySelectorAll('[data-keep]').forEach(e => { if (!old.has(e.dataset.keep)) old.set(e.dataset.keep, e); });
   const scr = new Map(); root.querySelectorAll('[data-scroll]').forEach(e => { if (e.scrollTop) scr.set(e.dataset.scroll, e.scrollTop); });
-  const live = [...root.querySelectorAll('[data-live]')].map(e => [e, e.parentNode]);
+  const live = [...root.querySelectorAll('[data-live]')].map(e => [e, e.parentNode]), kept = new Map(), was = new Map(), run = animRun(root);
+  if (run) old.forEach(o => { if (o.hasAttribute('class')) was.set(o, getComputedStyle(o).animationName); });
   live.forEach(([e]) => e.remove()); // 3D 캔버스는 지워지는 옛 노드와 같이 버려지지 않게 먼저 빼 둠 (아래에서 같은 틀로 바로 돌려놓음)
   root.innerHTML = html;
   if (old.size) root.querySelectorAll('[data-keep]').forEach(n => {
@@ -514,7 +524,7 @@ function setKeep(root, html) {
     const cur = [...o.childNodes].filter(c => !(c.nodeType === 1 && c.hasAttribute('data-live')));
     const same = cur.length === n.childNodes.length && cur.every((c, i) => c.isEqualNode(n.childNodes[i]));
     if (!same) o.replaceChildren(...lv, ...n.childNodes);
-    n.replaceWith(o);
+    n.replaceWith(o); kept.set(o, { same, was: (was.get(o) || '').split(', ') });
   });
   live.forEach(([e, par]) => { // 원래 있던 틀(같은 data-keep)로 돌려놓음. 틀이 없어졌으면 다음 attach가 알아서 붙임
     if (e.isConnected) return;
@@ -522,6 +532,7 @@ function setKeep(root, html) {
     if (host) host.insertBefore(e, host.firstChild);
   });
   root.querySelectorAll('[data-scroll]').forEach(e => { const v = scr.get(e.dataset.scroll); if (v) e.scrollTop = v; });
+  if (kept.size && run) animKeep(root, kept, run);
 }
 function drawTable(G, V, ui, ev) {
   const root = $('#table'), bar = $('#bar'); if (!root) return;

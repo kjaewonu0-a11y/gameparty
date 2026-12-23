@@ -18,6 +18,9 @@ function dieSvg(v, cls = '') {
   return `<svg class="die2 ${cls}" viewBox="0 0 100 100" aria-label="${v}"><rect x="5" y="5" width="90" height="90" rx="20" fill="#fffaf0" stroke="#d9cfbf" stroke-width="4"/>${p.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="${v === 1 ? 14 : 10}" fill="${v === 1 ? '#e63946' : '#2b2d42'}"/>`).join('')}</svg>`;
 }
 
+/** 뻥 주사위(출렁다리): 5·6 자리에 "뻥"이 적힘 */
+function bluffSvg(v, cls = '') { return v <= 4 ? dieSvg(v, cls) : `<svg class="die2 ${cls}" viewBox="0 0 100 100" aria-label="뻥"><rect x="5" y="5" width="90" height="90" rx="20" fill="#ffe3e6" stroke="#e63946" stroke-width="5"/><text x="50" y="69" text-anchor="middle" font-family="Jua, sans-serif" font-size="56" fill="#e63946">뻥</text></svg>`; }
+
 const Dice3D = (() => {
   const T = window.G3, CN = T && T.CANNON;
   const HX = 3.9, HZ = 2.7;                        // 굴림판 바닥 반폭
@@ -27,7 +30,7 @@ const Dice3D = (() => {
   const GRAV = -38;
   const AX = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
   const DROP = [[-.6, .62, -.6], [.6, .62, -.6], [-.6, .62, .6], [.6, .62, .6], [0, 1.72, 0]]; // 컵 안 놓을 자리 (축에 맞춰 놓으면 겹치지 않음)
-  let ok = null, mode = '3d', N = 5, noShelf = false, d2armed = false, warnT = 0; // 주사위 개수 · 보관 칸 없이 (보드게임은 2개)
+  let ok = null, mode = '3d', N = 5, skin = '', noShelf = false, d2armed = false, warnT = 0; // 주사위 개수 · 보관 칸 없이 (보드게임은 2개)
   const ALL = () => Array.from({ length: N }, (_, i) => i);
   const shelfObjs = [];
   let wrap, canvas, hits, renderer, scene, camera, shadowTex;
@@ -46,17 +49,20 @@ const Dice3D = (() => {
     if (QS.has('no3d') || !T) return false;
     try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch (e) { return false; }
   }
-  function faceTex(v) {
+  function faceTex(v, sk) {
     const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d');
     g.fillStyle = '#fffaf0'; g.fillRect(0, 0, 128, 128);
     const grd = g.createRadialGradient(64, 64, 20, 64, 64, 92); grd.addColorStop(0, 'rgba(255,255,255,0)'); grd.addColorStop(1, 'rgba(210,196,170,.55)'); g.fillStyle = grd; g.fillRect(0, 0, 128, 128);
-    for (const [x, y] of PIPS[v]) {
+    if (sk === 'bluff' && v > 4) { g.fillStyle = '#ffe3e6'; g.fillRect(0, 0, 128, 128); g.fillStyle = '#e63946'; g.font = '78px Jua, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('뻥', 64, 70); }
+    else for (const [x, y] of PIPS[v]) {
       const r = v === 1 ? 17 : 11.5, X = x * 1.28, Y = y * 1.28;
       g.fillStyle = v === 1 ? '#e63946' : '#26283b'; g.beginPath(); g.arc(X, Y, r, 0, Math.PI * 2); g.fill();
       g.fillStyle = 'rgba(255,255,255,.28)'; g.beginPath(); g.arc(X - r * .3, Y - r * .3, r * .35, 0, Math.PI * 2); g.fill();
     }
     const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace; t.anisotropy = 4; return t;
   }
+  const skins = {}; // 주사위 겉모습마다 재질 한 벌 (처음 쓸 때 만듦)
+  function setSkin(k) { skin = k; if (mode !== '3d' || !dice.length) return; const M = skins[k] || (skins[k] = DIE_BASE.map(v => new T.MeshStandardMaterial({ map: faceTex(v, k), roughness: .42, metalness: 0 }))); dice.forEach(d => { d.m.material = M; }); }
   function texCanvas(w, h, draw) { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h); const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace; return t; }
   function buildRot() {
     const qs = [], seen = new Set();
@@ -132,7 +138,7 @@ const Dice3D = (() => {
     shadowTex = texCanvas(64, 64, (g) => { const r = g.createRadialGradient(32, 32, 2, 32, 32, 31); r.addColorStop(0, 'rgba(10,0,0,.75)'); r.addColorStop(.5, 'rgba(10,0,0,.5)'); r.addColorStop(1, 'rgba(10,0,0,0)'); g.fillStyle = r; g.fillRect(0, 0, 64, 64); });
     // 주사위 5개 (그림 + 물리 몸체)
     const geo = new T.RoundedBoxGeometry(1, 1, 1, 3, .13);
-    const mats = DIE_BASE.map(v => new T.MeshStandardMaterial({ map: faceTex(v), roughness: .42, metalness: 0 }));
+    const mats = skins[''] = DIE_BASE.map(v => new T.MeshStandardMaterial({ map: faceTex(v), roughness: .42, metalness: 0 }));
     for (let i = 0; i < 5; i++) {
       const g = new T.Group(), m = new T.Mesh(geo, mats); g.add(m); g.visible = false; scene.add(g);
       const sh = new T.Mesh(new T.PlaneGeometry(2.1, 2.1), new T.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false }));
@@ -568,7 +574,7 @@ const Dice3D = (() => {
     const rolling = d2roll && performance.now() < d2t;
     const face = i => rolling && d2roll.which.includes(i) ? 1 + Math.floor(Math.random() * 6) : V.dice[i];
     const can = tapOK && V.rolled && !rolling && !d2armed;
-    const one = i => `<button class="d2 ${rolling && d2roll.which.includes(i) ? 'spin' : ''}${recMask && recMask[i] !== !!V.keep[i] ? ' rec' : ''}" ${can ? `data-act='{"t":"keep","i":${i}}'` : 'disabled'}>${dieSvg(face(i))}</button>`;
+    const one = i => `<button class="d2 ${rolling && d2roll.which.includes(i) ? 'spin' : ''}${recMask && recMask[i] !== !!V.keep[i] ? ' rec' : ''}" ${can ? `data-act='{"t":"keep","i":${i}}'` : 'disabled'}>${(skin === 'bluff' ? bluffSvg : dieSvg)(face(i))}</button>`;
     const shown = V.rolled || rolling;
     tray.innerHTML = `${noShelf ? '' : `<div class="d2-shelf">${ALL().map(i => V.keep[i] && shown ? one(i) : '<i class="d2-slot"></i>').join('')}</div>`}<div class="d2-floor${d2armed ? ' armed' : ''}">${shown && !(d2armed && interactive) ? ALL().filter(i => !V.keep[i]).map(one).join('') : `<div class="d2-cup${interactive ? ' live' : ''}">${img('1f3b2')}</div>`}</div>`;
     if (rolling) { if (Math.random() < .5) Sound.dice(Math.random() < .5 ? 'dd' : 'df', .4); setTimeout(draw2d, 70); }
@@ -732,6 +738,7 @@ const Dice3D = (() => {
     if (u !== ui) { ui = u; reset(); }
     const n = h.n || 5, ns = !!h.noShelf;
     if (n !== N || ns !== noShelf) { N = n; noShelf = ns; reset(); shelfObjs.forEach(o => { o.visible = !noShelf; }); fitW = 0; }
+    if ((h.skin || '') !== skin) setSkin(h.skin || '');
     V = view; hooks = h; recMask = h.rec || null;
     const mine = !!(V.prompt && !V.over);
     const tk = V.turn + ':' + V.round;

@@ -41,6 +41,8 @@ const GAME_LIST = [
   { id: 'alkkagi', name: '알까기', icon: '1f3af', color: 'blue', tag: '2~4인 · 손가락 튕기기' },
   { id: 'liar', name: '거짓말 주사위', icon: '1f925', color: 'red', tag: '2~6인 · 속이고 의심하기' },
   { id: 'isle', name: '도깨비 섬', icon: '1f3dd-fe0f', color: 'green', tag: '3~4인 · 모으고 바꾸고 짓기' },
+  { id: 'mole', name: '훼방꾼 두더지', icon: 'x-mole', color: 'orange', tag: '3~10인 · 숨은 훼방꾼 찾기' },
+  { id: 'bridge', name: '뻥쟁이 출렁다리', icon: '1f98a', color: 'red', tag: '2~5인 · 속이고 건너기' },
   { id: 'mystery', name: '협동 추리', icon: '1f50d', color: 'purple', tag: '3~5인 · 모두 한 팀' },
 ];
 const gameReady = id => !!(GAMES[id] && GAMES[id].ready);
@@ -117,6 +119,8 @@ const RULES = {
   alkkagi: ALKKAGI_RULES,
   liar: LIAR_RULES,
   isle: ISLE_RULES,
+  mole: MOLE_RULES,
+  bridge: BRIDGE_RULES,
   mystery: MYSTERY_RULES,
   mahjong: MAHJONG_RULES,
   rummy: RUMMY_RULES,
