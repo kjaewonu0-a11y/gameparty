@@ -176,7 +176,7 @@ class NetHost {
     if (m.t === 'join') {
       if (!c) {
         if (this.match) return this.to(m.cid, { t: 'busy' });
-        if (this.clients.size >= 4) return this.to(m.cid, { t: 'full' });
+        if (this.clients.size >= 9) return this.to(m.cid, { t: 'full' });   // 방장까지 10명 (가장 많이 하는 게임이 10인)
         this.clients.set(m.cid, { name: String(m.name || '손님').slice(0, 8), av: AVATARS.includes(m.av) ? m.av : '1f60e', seen: Date.now() });
         UI.toast(`${esc(String(m.name || '손님').slice(0, 8))} 님이 들어왔어요`); Sound.play('pop');
         this.lobbyChanged(); return;
