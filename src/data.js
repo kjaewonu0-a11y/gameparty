@@ -38,6 +38,9 @@ const GAME_LIST = [
   { id: 'ludo', name: '루도', icon: '1f3c1', color: 'red', tag: '2~4인 · 주사위 말판' },
   { id: 'diamond', name: '다이아몬드 게임', icon: '1f48e', color: 'blue', tag: '2~6인 · 구슬 건너뛰기' },
   { id: 'domino', name: '도미노', icon: '1f9f1', color: 'orange', tag: '2~4인 · 숫자 타일 잇기' },
+  { id: 'alkkagi', name: '알까기', icon: '1f3af', color: 'blue', tag: '2~4인 · 손가락 튕기기' },
+  { id: 'liar', name: '거짓말 주사위', icon: '1f925', color: 'red', tag: '2~6인 · 속이고 의심하기' },
+  { id: 'isle', name: '도깨비 섬', icon: '1f3dd-fe0f', color: 'green', tag: '3~4인 · 모으고 바꾸고 짓기' },
   { id: 'mystery', name: '협동 추리', icon: '1f50d', color: 'purple', tag: '3~5인 · 모두 한 팀' },
 ];
 const gameReady = id => !!(GAMES[id] && GAMES[id].ready);
@@ -111,6 +114,9 @@ const RULES = {
   ludo: LUDO_RULES,
   diamond: DIAMOND_RULES,
   domino: DOMINO_RULES,
+  alkkagi: ALKKAGI_RULES,
+  liar: LIAR_RULES,
+  isle: ISLE_RULES,
   mystery: MYSTERY_RULES,
   mahjong: MAHJONG_RULES,
   rummy: RUMMY_RULES,

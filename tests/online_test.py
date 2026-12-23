@@ -3,16 +3,17 @@ python3 tests/online_test.py [게임id,...]"""
 import subprocess, time, json, sys, os
 from playwright.sync_api import sync_playwright
 PORT = 18884
-GAMES = sys.argv[1].split(',') if len(sys.argv) > 1 else ['matgo', 'yut', 'yacht', 'board', 'boardteam', 'board2', 'board2team', 'rummy', 'mahjong', 'gostop', 'yutteam', 'ludo', 'diamond', 'domino', 'mystery']
-URL = f'file:///home/claude/gp/dist/test.html?turbo&broker=ws://127.0.0.1:{PORT}'
+GAMES = sys.argv[1].split(',') if len(sys.argv) > 1 else ['matgo', 'yut', 'yacht', 'board', 'boardteam', 'board2', 'board2team', 'rummy', 'mahjong', 'gostop', 'yutteam', 'ludo', 'diamond', 'domino', 'mystery', 'alkkagi', 'liar', 'isle']
+URL = f'file:///home/claude/gp/dist/test.html?{"" if os.environ.get("SLOW") else "turbo&"}broker=ws://127.0.0.1:{PORT}'
 BOT = """() => { clearInterval(window.__bot); window.__bot = setInterval(() => {
   const ysc = document.querySelector('.modal.ysc'); if (ysc) { const b = ysc.querySelector('.ysc-b'); b && b.click(); setTimeout(() => ysc.querySelector('.ysc-ok') && ysc.querySelector('.ysc-ok').click(), 30); return; }
-  if (document.querySelector('.modal-wrap')) { if (!document.querySelector('.modal-wrap .places')) { const bs = [...document.querySelectorAll('.modal-wrap .m-btns .btn')]; bs.length && bs[bs.length - 1].click(); } return; }
+  if (document.querySelector('.modal-wrap')) { if (!document.querySelector('.modal-wrap .places')) { const bs = [...document.querySelectorAll('.modal-wrap .m-btns .btn:not([disabled])')]; bs.length && bs[bs.length - 1].click(); } return; }
   if (!CUR || !CUR.ui) return;
   const V = CUR.v || CUR.lastView; if (!V || !V.prompt) return;
   window.__acts = (window.__acts || 0) + 1;
   if (typeof Dice3D !== 'undefined' && Dice3D.testFlick && Math.random() < .5 && Dice3D.testFlick()) return;
   if (typeof Yut3D !== 'undefined' && Yut3D.testFlick && Math.random() < .5 && Yut3D.testFlick()) return;
+  if (typeof Alk3D !== 'undefined' && Alk3D.testShot && document.querySelector('#ak-host')) { Alk3D.testShot(); return; }
   const els = [...document.querySelectorAll('#table [data-act], #bar [data-act], #table [data-ui], #bar [data-ui]')].filter(e => !e.disabled && e.dataset.ui !== 'motion');
   if (els.length) els[Math.floor(Math.random() * els.length)].dispatchEvent(new MouseEvent('click', { bubbles: true }));
 }, 60); }"""
@@ -38,7 +39,7 @@ try:
             # 방장 화면에서 게임 고르고 AI 수 맞추기
             host.wait_for_selector('#lb-games', timeout=20000)
             host.evaluate(f"document.querySelector('#lb-games [data-g={gid}]').click()")
-            need = {'mahjong': 2, 'gostop': 1, 'yutteam': 2, 'boardteam': 2, 'board2team': 2, 'mystery': 1}.get(gid, 0)
+            need = {'mahjong': 2, 'gostop': 1, 'yutteam': 2, 'boardteam': 2, 'board2team': 2, 'mystery': 1, 'liar': 1, 'isle': 1}.get(gid, 0)
             for k in range(4): host.evaluate("document.querySelector('[data-ai=\"-\"]').click()")
             for k in range(need): host.evaluate("document.querySelector('[data-ai=\"+\"]').click()")
             host.evaluate("document.querySelector('#lb-start').click()"); time.sleep(1)
